@@ -178,13 +178,38 @@
         <p>Whisks, bowls and everyday SANcha essentials.</p>
         <span class="soon">Coming soon</span>
       </div>
-      <div class="cat">
+      <a class="cat" href="#giftcards">
         <svg class="ic" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="10" y="16" width="28" height="20" rx="2"/><path d="M10 24h28M24 16v20"/><path d="M24 16c-3-6-9-4-9 0M24 16c3-6 9-4 9 0"/></svg>
         <h3>Gift Cards</h3>
         <p>Share the ritual — the easiest matcha gift.</p>
-        <span class="soon">Coming soon</span>
-      </div>
+      </a>
     </div>
+  </div>
+</section>
+
+<section id="giftcards" class="gift-sec">
+  <div class="wrap">
+    <div class="sec-head center">
+      <span class="label">Gift Cards</span>
+      <h2>Share the ritual.</h2>
+      <p class="sec-sub">A digital SANcha gift card, delivered by email with a unique code. Spend it online or in store — and across several orders until the balance runs out.</p>
+    </div>
+    <form class="gift-card-form" id="gift-form" novalidate>
+      <fieldset class="gift-amounts">
+        <legend class="wf-q">Amount</legend>
+        <label><input type="radio" name="gift-amt" value="15"><span>£15</span></label>
+        <label><input type="radio" name="gift-amt" value="25" checked><span>£25</span></label>
+        <label><input type="radio" name="gift-amt" value="50"><span>£50</span></label>
+        <label class="gift-custom"><input type="radio" name="gift-amt" value="custom"><span>Other £</span>
+          <input type="number" id="gift-custom-amt" min="5" max="500" step="1" placeholder="5–500" aria-label="Custom amount"></label>
+      </fieldset>
+      <label class="wf-field"><span class="wf-q">Recipient name</span><input id="gift-rname" autocomplete="name" placeholder="Who's it for?"></label>
+      <label class="wf-field"><span class="wf-q">Recipient email</span><input id="gift-remail" type="email" autocomplete="email" placeholder="They'll receive the card here"></label>
+      <label class="wf-field"><span class="wf-q">Message <em>(optional)</em></span><textarea id="gift-msg" rows="2" maxlength="300" placeholder="Add a short note"></textarea></label>
+      <div class="cart-err" id="gift-err" hidden></div>
+      <button class="btn btn-solid" type="submit">Add gift card to basket</button>
+      <p class="gift-note">Leave the recipient blank to receive the code yourself and pass it on whenever you like.</p>
+    </form>
   </div>
 </section>
 
@@ -196,5 +221,30 @@
 <script src="/assets/site-app.js"></script>
 <script src="https://gateway.sumup.com/gateway/ecom/card/v2/sdk.js"></script>
 <script src="/assets/checkout.js"></script>
+<script>
+// Gift-card purchase form → adds a gift line to the basket (SANchaCart.addGift).
+(function () {
+  var f = document.getElementById("gift-form"); if (!f) return;
+  var customRadio = f.querySelector('input[value="custom"]');
+  var customAmt = document.getElementById("gift-custom-amt");
+  if (customAmt) customAmt.addEventListener("focus", function () { if (customRadio) customRadio.checked = true; });
+  function err(m) { var e = document.getElementById("gift-err"); if (e) { e.hidden = false; e.textContent = m; } }
+  f.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var box = document.getElementById("gift-err"); if (box) box.hidden = true;
+    var sel = f.querySelector('input[name="gift-amt"]:checked');
+    var amt = sel && sel.value === "custom" ? Number(customAmt && customAmt.value) : Number(sel && sel.value);
+    if (!amt || amt < 5 || amt > 500) { err("Please choose an amount between £5 and £500."); return; }
+    var remail = (document.getElementById("gift-remail").value || "").trim();
+    if (remail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(remail)) { err("Please enter a valid recipient email, or leave it blank."); return; }
+    if (!window.SANchaCart) { err("Basket isn't ready — please refresh and try again."); return; }
+    window.SANchaCart.addGift(amt,
+      (document.getElementById("gift-rname").value || "").trim(),
+      remail,
+      (document.getElementById("gift-msg").value || "").trim());
+    f.reset();
+  });
+})();
+</script>
 </body>
 </html>

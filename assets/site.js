@@ -82,6 +82,11 @@
             '<div class="cart-empty" id="cart-empty">Your basket is empty.</div>' +
             '<div class="cart-subtotal" id="cart-sub-row" hidden><span>Subtotal</span><b id="cart-subtotal">£0.00</b></div>' +
             '<div class="ship-bar" id="ship-bar" hidden></div>' +
+            '<div class="cart-code" id="cart-code-box" hidden>' +
+              '<input type="text" id="cart-code" placeholder="Gift card or voucher code" autocomplete="off" aria-label="Gift card or voucher code">' +
+              '<button class="cart-code-apply" id="cart-code-apply" type="button">Apply</button>' +
+            '</div>' +
+            '<p class="cart-code-msg" id="cart-code-msg" hidden></p>' +
             '<p class="cart-note" id="cart-note" hidden>UK delivery £3.75 &middot; free over £50. Prices include VAT.</p>' +
             '<button class="btn btn-solid cart-full" id="to-details" type="button" disabled>Checkout</button>' +
           '</div>' +

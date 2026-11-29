@@ -7,6 +7,7 @@
  *   wholesale-enquiry -> "Wholesale Enquiries" tab (+ auto-reply)
  *   contact           -> "Contact" tab             (+ auto-reply)
  *   returns-request   -> "Returns" tab             (+ auto-reply)
+ *   loyalty-redemption-> "Loyalty Redemptions" tab (+ auto-reply, + card photo to Drive)
  *
  * RUNS EITHER WAY (see getSS_):
  *   • STANDALONE under contact@ (RECOMMENDED for go-live) — set a Script Property
@@ -44,7 +45,8 @@ var SITE_URL  = 'https://sanchamatcha.co.uk';
 var FROM_BY_KIND = {
   contact:   'contact@sanchamatcha.co.uk',
   returns:   'returns@sanchamatcha.co.uk',
-  wholesale: 'business@sanchamatcha.co.uk'
+  wholesale: 'business@sanchamatcha.co.uk',
+  loyalty:   'contact@sanchamatcha.co.uk'
 };
 function fromFor_(kind) {
   try {
@@ -68,7 +70,7 @@ function authorizeEmail() {
 // is the deployed version. If you see this text, the latest forms code is live.
 function doGet() {
   return ContentService.createTextOutput(
-    'SANcha forms backend v2 — routes: waitlist, wholesale, contact, returns (with auto-replies). ' +
+    'SANcha forms backend v3 — routes: waitlist, wholesale, contact, returns, loyalty-redemption (with auto-replies). ' +
     'If you can read this, the latest code is deployed.');
 }
 
@@ -96,6 +98,20 @@ function doPost(e) {
         saveDynamic(ss, 'Returns', p);
         autoReply_(p, 'We’ve received your return request', 'returns');
         break;
+      case 'loyalty-redemption':
+        // Completed loyalty card (6 stickers). Save the photo(s) of the card to
+        // Drive, annotate with a serial check the reviewer can see at a glance,
+        // and record it for a human to approve → issue the free-tin code.
+        try {
+          var cardLinks = saveLoyaltyCard_(p);
+          if (cardLinks.length) p['Card Photos'] = cardLinks.join('\n');
+        } catch (ev) { console.error('loyalty card save failed: ' + ev); }
+        delete p.evidence_json;   // never write the raw base64 into the sheet
+        try { p['Serial Check'] = checkLoyaltySerial_(ss, p.Serial || p.serial || ''); } catch (sc) {}
+        if (!p.Status) p.Status = 'Pending';   // reviewer flips to Approved to issue the code
+        saveDynamic(ss, 'Loyalty Redemptions', p);
+        autoReply_(p, 'We’ve received your loyalty card', 'loyalty');
+        break;
       default:
         saveWaitlist(ss, p);
     }
@@ -111,35 +127,59 @@ function saveWaitlist(ss, p) {
   sh.appendRow([new Date(), p.name || '', p.email || '', p.consent || '']);
 }
 
-// --- Returns evidence (photos/videos) ------------------------------------
-// The returns form sends `evidence_json` = a JSON array of { name, type, data }
-// where `data` is base64. We decode each, save it to a Drive folder, and return
-// the file links to store in the sheet. Requires the Drive scope — on the first
-// run after adding this you'll be re-prompted to authorise (then redeploy).
+// --- Uploaded files (photos/videos) --------------------------------------
+// Forms send `evidence_json` = a JSON array of { name, type, data } where `data`
+// is base64. We decode each, save it to a timestamped Drive subfolder, and return
+// the shareable file links to store in the sheet (never the raw base64). Requires
+// the Drive scope — on the first run after adding this you'll be re-prompted to
+// authorise (then redeploy). Shared by the returns form (evidence) and the
+// loyalty form (card photos).
 var RETURNS_FOLDER = 'SANcha Returns Evidence';
-function saveReturnEvidence_(p) {
-  var raw = p.evidence_json;
+var LOYALTY_FOLDER = 'SANcha Loyalty Cards';
+
+function saveUploads_(raw, folderName, who) {
   if (!raw) return [];
   var files;
   try { files = JSON.parse(raw); } catch (e) { return []; }
   if (!files || !files.length) return [];
-  var parent = getOrCreateFolder_(RETURNS_FOLDER);
-  var who = String(p['Order number'] || p.Name || 'return').replace(/[^\w \-]/g, '').trim() || 'return';
+  var parent = getOrCreateFolder_(folderName);
+  who = String(who || 'upload').replace(/[^\w \-]/g, '').trim() || 'upload';
   var stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Europe/London', 'yyyy-MM-dd HH:mm');
   var sub = parent.createFolder(who + ' — ' + stamp);
   var links = [];
   files.forEach(function (f, i) {
     try {
       var bytes = Utilities.base64Decode(f.data);
-      var blob = Utilities.newBlob(bytes, f.type || 'application/octet-stream', f.name || ('evidence-' + (i + 1)));
+      var blob = Utilities.newBlob(bytes, f.type || 'application/octet-stream', f.name || ('file-' + (i + 1)));
       var file = sub.createFile(blob);
       // Viewable by anyone who has the link (the links live only in the private
-      // Returns sheet). Lets staff open evidence from any account, no domain juggling.
+      // sheet). Lets staff open files from any account, no domain juggling.
       try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (sh) {}
       links.push(file.getUrl());
-    } catch (fe) { console.error('evidence file ' + (i + 1) + ' failed: ' + fe); }
+    } catch (fe) { console.error('upload file ' + (i + 1) + ' failed: ' + fe); }
   });
   return links;
+}
+function saveReturnEvidence_(p) { return saveUploads_(p.evidence_json, RETURNS_FOLDER, p['Order number'] || p.Name || 'return'); }
+function saveLoyaltyCard_(p)    { return saveUploads_(p.evidence_json, LOYALTY_FOLDER, p.Serial || p.serial || p.Name || 'card'); }
+
+// Looks the submitted serial up in an optional 'Loyalty Serials' tab so the
+// reviewer can see at a glance whether it's a real, unused card. Soft check: with
+// no serial list it just says so and the human reviews the photo manually.
+// 'Loyalty Serials' layout: [ Serial | Status(Unused/Used) | ... ].
+function checkLoyaltySerial_(ss, serial) {
+  serial = String(serial || '').trim();
+  if (!serial) return 'No serial given';
+  var sh = ss.getSheetByName('Loyalty Serials');
+  if (!sh) return 'No serial list';
+  var vals = sh.getDataRange().getValues(), key = serial.toLowerCase();
+  for (var r = 1; r < vals.length; r++) {
+    if (String(vals[r][0] || '').trim().toLowerCase() === key) {
+      var st = String(vals[r][1] || '').trim().toLowerCase();
+      return (st === 'used' || st === 'redeemed' || st === 'issued') ? 'ALREADY USED' : 'Valid — unused';
+    }
+  }
+  return 'NOT FOUND';
 }
 function getOrCreateFolder_(name) {
   var it = DriveApp.getFoldersByName(name);
@@ -154,6 +194,15 @@ function getOrCreateFolder_(name) {
 function setupReturnsEvidence() {
   var f = getOrCreateFolder_(RETURNS_FOLDER);
   Logger.log('Returns evidence folder ready: ' + f.getUrl());
+  return f.getUrl();
+}
+
+// Same, for the loyalty-card photos folder. Run ▸ setupLoyaltyCards once (Drive
+// scope is shared with returns, so if that's already approved this just creates
+// the folder). Then redeploy a New version so the web app has the Drive scope.
+function setupLoyaltyCards() {
+  var f = getOrCreateFolder_(LOYALTY_FOLDER);
+  Logger.log('Loyalty card photos folder ready: ' + f.getUrl());
   return f.getUrl();
 }
 
@@ -183,7 +232,8 @@ function autoReply_(p, subject, kind) {
     var line = {
       wholesale: 'Thanks for your wholesale enquiry — we’ve received it and will be in touch with pricing and samples shortly.',
       contact:   'Thanks for getting in touch — we’ve received your message and will get back to you as soon as we can.',
-      returns:   'Thanks — we’ve received your return request and our team will be in touch with the next steps within 1–2 working days.'
+      returns:   'Thanks — we’ve received your return request and our team will be in touch with the next steps within 1–2 working days.',
+      loyalty:   'Thanks — we’ve received your completed loyalty card. Our team will check it over and email you a single-use code for your free tin of ceremonial matcha, usually within 1–2 working days.'
     }[kind] || 'Thanks — we’ve received your message and will be in touch shortly.';
     GmailApp.sendEmail(to, subject + ' — SANcha',
       hi + '\n\n' + line + '\n\n— SANcha Matcha\n' + SITE_URL,

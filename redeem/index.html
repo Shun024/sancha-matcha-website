@@ -69,6 +69,25 @@
     border-bottom:1px solid var(--charcoal);padding:6px 2px;font-size:13px;
     letter-spacing:.16em;text-transform:uppercase;transition:.3s}
   a.home:hover{color:var(--matcha-deep);border-color:var(--matcha-deep)}
+  /* Intake form */
+  form.redeem{display:flex;flex-direction:column;gap:14px;text-align:left;margin:30px auto 0;max-width:420px}
+  form.redeem label{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#8a8a80;margin-bottom:-7px}
+  form.redeem input{background:var(--cream);border:1px solid var(--line);border-radius:12px;padding:13px 15px;color:var(--charcoal);font-family:'Bitter',serif;font-size:15px;outline:none;width:100%}
+  form.redeem input:focus{border-color:var(--matcha-deep)}
+  form.redeem input[type=file]{padding:11px 13px;font-size:14px;cursor:pointer}
+  form.redeem input[type=file]::file-selector-button{font-family:'Bitter',serif;font-size:11px;letter-spacing:.08em;text-transform:uppercase;background:var(--matcha-deep);color:var(--cream);border:0;border-radius:9px;padding:9px 14px;margin-right:12px;cursor:pointer}
+  .field-help{font-size:12.5px;color:#8a8a80;margin:-7px 0 0;line-height:1.5}
+  .file-list{font-size:13px;color:var(--charcoal);margin:-4px 0 0;display:flex;flex-direction:column;gap:4px}
+  .file-list span{display:flex;align-items:center;gap:8px}
+  .file-list .bad{color:#9a3024}
+  .file-rm{background:none;border:0;color:#9a9a90;font-size:16px;line-height:1;cursor:pointer;padding:0 2px}
+  .file-rm:hover{color:#9a3024}
+  .form-err{font-size:14px;color:#9a3024;margin:-4px 0 0}
+  form.redeem button{margin-top:8px;background:var(--matcha-deep);color:var(--cream);border:0;border-radius:40px;padding:15px 20px;font-family:'Bitter',serif;font-size:12px;letter-spacing:.16em;text-transform:uppercase;cursor:pointer;transition:.3s}
+  form.redeem button:hover{background:var(--forest)}
+  form.redeem button:disabled{opacity:.6;cursor:default}
+  .hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none}
+  .redeem-done{margin:26px auto 0;max-width:420px;font-size:16px;color:var(--matcha-deep);line-height:1.6}
 </style>
 </head>
 <body>
@@ -80,13 +99,127 @@
       <span class="stamp on">✓</span><span class="stamp on">✓</span>
     </div>
     <p class="label">Six stickers · one free tin</p>
-    <h1>Redemption <em>opening soon</em></h1>
+    <h1>Claim your <em>free tin</em></h1>
     <p class="lead">
-      You've found the right place. Our loyalty redemption is being set up —
-      check back shortly to claim your free tin of ceremonial matcha.
+      Collected all six stickers? Pop in your details, the serial code printed on
+      your card, and a photo of the completed card. We'll check it over and email
+      you a single-use code for your free tin of ceremonial matcha.
     </p>
+
+    <form class="redeem" onsubmit="return handleRedeem(event)" novalidate>
+      <label for="r-name">Your name</label>
+      <input id="r-name" name="Name" autocomplete="name" placeholder="Your name" required>
+      <label for="r-email">Email</label>
+      <input id="r-email" type="email" name="Email" autocomplete="email" placeholder="you@example.com" required>
+      <label for="r-serial">Card serial number</label>
+      <input id="r-serial" name="Serial" placeholder="e.g. SAN-7F3K-2QX9" autocapitalize="characters" required>
+      <p class="field-help">Printed on your loyalty card.</p>
+      <label for="r-photo">Photo of your completed card</label>
+      <input id="r-photo" type="file" accept="image/*" multiple required>
+      <p class="field-help">A clear photo showing all six stickers. Up to 2 photos (e.g. front &amp; back), max 20&nbsp;MB each.</p>
+      <div class="file-list" id="r-filelist" hidden></div>
+      <input type="text" name="company_hp" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <button type="submit">Submit for your free tin</button>
+    </form>
+
     <p class="note">Thank you for collecting with SANcha 🍵</p>
     <a class="home" href="/">Back to sanchamatcha.co.uk</a>
   </div>
+
+<script>
+  // Loyalty redemption intake -> forms Apps Script (same endpoint as the site
+  // forms), source=loyalty-redemption. Mirrors the returns form's file handling:
+  // accumulate picked photos, base64 them, POST form-urlencoded + evidence_json.
+  var FORM_ENDPOINT = "https://script.google.com/macros/s/AKfycbwtkNq6TlNUQs-lNE_40Q0Ikm03GZuTHOYd8octUnMnZIvsY9-M4DyPOtzooybksyvpoA/exec";
+  var MAX_FILES = 2, MAX_EACH = 20 * 1024 * 1024, MAX_TOTAL = 30 * 1024 * 1024;
+
+  var fileInput = document.getElementById('r-photo'), fileList = document.getElementById('r-filelist');
+  var picked = [];
+  function fmtMB(b){ return (b/1048576).toFixed(1) + ' MB'; }
+  function syncInput(){
+    try { var dt = new DataTransfer(); picked.forEach(function(f){ dt.items.add(f); }); fileInput.files = dt.files; }
+    catch(e){ /* very old browser without DataTransfer — submit still uses `picked` */ }
+  }
+  function renderList(){
+    if(!picked.length){ fileList.hidden = true; fileList.innerHTML=''; return; }
+    fileList.hidden = false;
+    fileList.innerHTML = picked.map(function(f,i){
+      var bad = f.size > MAX_EACH;
+      return '<span class="'+(bad?'bad':'')+'">'+ (bad?'⚠ ':'• ') + f.name.replace(/[<>]/g,'') + ' ('+fmtMB(f.size)+')' + (bad?' — too large':'') +
+        ' <button type="button" class="file-rm" data-i="'+i+'" aria-label="Remove">&times;</button></span>';
+    }).join('');
+  }
+  function addFiles(list){
+    Array.prototype.forEach.call(list, function(f){
+      var dup = picked.some(function(p){ return p.name===f.name && p.size===f.size && p.lastModified===f.lastModified; });
+      if(!dup && picked.length < MAX_FILES) picked.push(f);
+    });
+    syncInput(); renderList();
+  }
+  function resetFiles(){ picked = []; syncInput(); renderList(); }
+  if(fileInput) fileInput.addEventListener('change', function(){ addFiles(fileInput.files); });
+  if(fileList) fileList.addEventListener('click', function(e){
+    var b = e.target && e.target.closest ? e.target.closest('.file-rm') : null;
+    if(b){ picked.splice(+b.getAttribute('data-i'), 1); syncInput(); renderList(); }
+  });
+
+  function readFile(file){
+    return new Promise(function(res,rej){
+      var fr = new FileReader();
+      fr.onload = function(){ var d = String(fr.result), i = d.indexOf(','); res({ name:file.name, type:file.type||'application/octet-stream', data: i>=0 ? d.slice(i+1) : d }); };
+      fr.onerror = function(){ rej(fr.error); };
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function showErr(msg, btn){
+    var e=document.querySelector('.form-err');
+    if(!e){ e=document.createElement('p'); e.className='form-err'; fileList.parentNode.insertBefore(e, fileList.nextSibling); }
+    e.textContent=msg; if(btn){btn.textContent='Submit for your free tin';btn.disabled=false;}
+  }
+
+  function handleRedeem(e){
+    e.preventDefault();
+    var f=e.target;
+    if(f.elements['company_hp'] && f.elements['company_hp'].value){return false;}   // honeypot
+    if(!f.checkValidity()){ f.reportValidity(); return false; }
+    var btn=f.querySelector('button[type="submit"]');
+    var old=document.querySelector('.form-err'); if(old) old.remove();
+
+    var files = picked;
+    if(!files.length){ showErr('Please add a photo of your completed loyalty card.'); return false; }
+    if(files.length > MAX_FILES){ showErr('Please add at most '+MAX_FILES+' photos.'); return false; }
+    var total=0, i;
+    for(i=0;i<files.length;i++){
+      if(files[i].size > MAX_EACH){ showErr('"'+files[i].name+'" is too large (max 20 MB each). Please add a smaller photo.'); return false; }
+      total += files[i].size;
+    }
+    if(total > MAX_TOTAL){ showErr('Your photos add up to '+fmtMB(total)+' — please keep the total under 30 MB.'); return false; }
+
+    var done=function(){
+      f.style.display='none';
+      var msg = document.createElement('p');
+      msg.className='redeem-done';
+      msg.innerHTML = "Thanks — we've received your card and will email you a single-use code for your free tin, usually within 1–2 working days ✓";
+      f.insertAdjacentElement('afterend', msg);
+    };
+    if(!FORM_ENDPOINT){ done(); return false; }
+
+    btn.textContent='Uploading…'; btn.disabled=true;
+    Promise.all(Array.prototype.map.call(files, readFile)).then(function(payloads){
+      var data=new URLSearchParams();
+      Array.prototype.forEach.call(f.elements,function(el){
+        if(!el.name || el.name==='company_hp' || el.type==='file' || !el.value) return;
+        data.append(el.name, el.value);
+      });
+      data.append('source','loyalty-redemption');
+      data.append('evidence_json', JSON.stringify(payloads));
+      return fetch(FORM_ENDPOINT,{method:'POST',mode:'no-cors',
+            headers:{'Content-Type':'application/x-www-form-urlencoded'},body:data});
+    }).then(done)
+      .catch(function(){ showErr('Something went wrong submitting — please try again.', btn); });
+    return false;
+  }
+</script>
 </body>
 </html>

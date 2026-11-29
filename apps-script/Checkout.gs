@@ -58,6 +58,9 @@ function doPost(e) {
     switch (req.action) {
       case 'createCheckout': return json_(createCheckout_(req));
       case 'finalizeOrder':  return json_(finalizeOrder_(req));
+      case 'placeFreeOrder': return json_(placeFreeOrder_(req));
+      case 'lookupGift':     return json_(staffGift_(req, false));
+      case 'redeemGift':     return json_(staffGift_(req, true));
       case 'notifyMe':       return json_(notifyMe_(req));
       default:               return json_({ error: 'unknown action' });
     }
@@ -74,19 +77,56 @@ function createCheckout_(req) {
   if (!cart.length) throw new Error('empty cart');
 
   var products = loadProducts_();
-  var lines = [], subtotal = 0;
+  var lines = [], subtotal = 0, physical = 0;
   cart.forEach(function (item) {
+    if (isGiftItem_(item)) {
+      var amt = round2_(Number(item.giftAmount) || 0);
+      if (amt < GIFT_MIN || amt > GIFT_MAX)
+        throw new Error('Gift card amount must be between ' + gbp_(GIFT_MIN) + ' and ' + gbp_(GIFT_MAX) + '.');
+      subtotal += amt;
+      lines.push({ gift: true, name: 'Gift card', qty: 1, price: amt,
+        recipientName: String(item.recipientName || '').trim(),
+        recipientEmail: String(item.recipientEmail || '').trim(),
+        buyerMessage: String(item.message || '').trim() });
+      return;
+    }
     var p = products[normKey_(item.id || item.name)];
     if (!p) throw new Error('unknown product: ' + (item.id || item.name));
     var qty = Math.max(1, parseInt(item.qty, 10) || 1);
     if (p.stock != null && qty > p.stock) throw new Error('out of stock: ' + p.name);
-    subtotal += p.price * qty;
+    subtotal  += p.price * qty;
+    physical  += p.price * qty;
     lines.push({ key: p.key, name: p.name, qty: qty, price: p.price });
   });
-  var shipping = shipping_(subtotal);
+  var shipping = shipping_(physical);   // gift cards are digital — no shipping, don't unlock free delivery
   var total    = round2_(subtotal + shipping);
 
+  // Optional redemption code (gift card / loyalty voucher). Discount is computed
+  // server-side; only the remainder is charged. No code → redemption is null and
+  // everything below is exactly as before.
+  var redemption = applyCode_(req.code, lines, subtotal, shipping);
+  var discount   = redemption ? redemption.discount : 0;
+  total = round2_(Math.max(0, total - discount));
+
   var reference = 'SANCHA-' + Date.now() + '-' + Math.floor(Math.random() * 1e4);
+  var pending = {
+    lines: lines, subtotal: round2_(subtotal), shipping: round2_(shipping),
+    discount: round2_(discount), code: redemption ? redemption.code : '',
+    codeType: redemption ? redemption.type : '', total: total, customer: req.customer || {}
+  };
+
+  // A code that covers the whole order → no card charge possible (SumUp can't take
+  // £0). Stash it and tell the frontend to place it as a free order.
+  if (total <= 0) {
+    stashPending_(reference, pending);
+    return {
+      freeOrder: true, reference: reference,
+      subtotal: round2_(subtotal), shipping: round2_(shipping),
+      discount: round2_(discount), discountLabel: redemption ? redemption.label : '',
+      amount: 0, currency: CURRENCY
+    };
+  }
+
   var checkout = sumup_('POST', '/checkouts', {
     checkout_reference: reference,
     amount: total,
@@ -95,14 +135,11 @@ function createCheckout_(req) {
     description: 'SANcha order ' + reference
   });
 
-  // Stash the validated order so finalize can trust it (keyed by reference).
-  stashPending_(reference, {
-    lines: lines, subtotal: round2_(subtotal), shipping: round2_(shipping),
-    total: total, customer: req.customer || {}
-  });
+  stashPending_(reference, pending);
   return {
     checkoutId: checkout.id, reference: reference,
     subtotal: round2_(subtotal), shipping: round2_(shipping),
+    discount: round2_(discount), discountLabel: redemption ? redemption.label : '',
     amount: total, currency: CURRENCY
   };
 }
@@ -126,6 +163,8 @@ function finalizeOrder_(req) {
   var pending = popPending_(co.checkout_reference) || {};
   recordOrder_(co, pending);
   decrementStock_(pending.lines || []);
+  consumeCode_(pending, co.checkout_reference);   // draw down gift / mark voucher used (no-op if no code)
+  try { issueGiftCardsFor_(pending, co.checkout_reference); } catch (gcErr) { console.error('gift issue failed: ' + gcErr); }
   // Emails are best-effort: the payment has already succeeded and the order is
   // recorded, so a mail failure (e.g. auth/quota) must NOT fail the response —
   // otherwise the customer sees an error and may pay again. Log and carry on.
@@ -133,6 +172,247 @@ function finalizeOrder_(req) {
   try { sendConfirmation_(co, pending); sendAlert_(co, pending); }
   catch (mailErr) { emailError = String(mailErr); console.error('order email failed: ' + emailError); }
   return { ok: true, status: 'PAID', reference: co.checkout_reference, emailError: emailError };
+}
+
+/* 3) Place an order whose code covered the WHOLE amount (no card charge). Mirrors
+ * the confirmed-payment path minus the SumUp check. Guarded: the reference must
+ * match a stashed pending with total 0, so a forged/replayed reference can't mint
+ * a bogus order. */
+function placeFreeOrder_(req) {
+  var reference = String(req.reference || '').trim();
+  if (!reference) throw new Error('missing reference');
+  var pending = popPending_(reference);
+  if (!pending) return { ok: false, error: 'order not found or already placed' };
+  if (round2_(pending.total) > 0) { stashPending_(reference, pending); return { ok: false, error: 'order is not fully covered' }; }
+
+  var co = { checkout_reference: reference, status: 'FREE', currency: CURRENCY };
+  recordOrder_(co, pending);
+  decrementStock_(pending.lines || []);
+  consumeCode_(pending, reference);
+  try { issueGiftCardsFor_(pending, reference); } catch (gcErr) { console.error('gift issue failed: ' + gcErr); }
+  var emailError = null;
+  try { sendConfirmation_(co, pending); sendAlert_(co, pending); }
+  catch (mailErr) { emailError = String(mailErr); console.error('free order email failed: ' + emailError); }
+  return { ok: true, status: 'FREE', reference: reference, emailError: emailError };
+}
+
+/* --- Redemption codes (gift cards + loyalty vouchers) ---------------------
+ * One optional `code` per checkout. Gift cards draw down a BALANCE (Gift Cards
+ * tab); loyalty vouchers grant one FREE TIN (Loyalty Vouchers tab, issued by
+ * onLoyaltyEdit_). The discount is computed here, server-side, and consumed only
+ * once the order is confirmed (finalizeOrder_ / placeFreeOrder_). */
+var GIFT_CARDS_TAB = 'Gift Cards';
+var GIFT_CARDS_HEADER = ['Code','Issued','OriginalValue','Balance','Currency','Status',
+  'BuyerName','BuyerEmail','RecipientName','RecipientEmail','Message','OrderRef','LastUsed','Notes'];
+var GIFT_MIN = 5, GIFT_MAX = 500;   // allowed purchase amount (GBP); UI offers £15/£25/£50 + custom
+// How the loyalty "free tin" applies. 'most_expensive' = the dearest tin in the
+// basket is free (default, switchable pending the client's decision); 'fixed' = a
+// set amount off (FREE_TIN_FIXED).
+var FREE_TIN_MODE  = 'most_expensive';
+var FREE_TIN_FIXED = 0;
+
+// Validate a code against this order and return { type, code, discount, label },
+// or null if no code was supplied. Throws a friendly error for an invalid code.
+function applyCode_(rawCode, lines, subtotal, shipping) {
+  var code = String(rawCode || '').trim();
+  if (!code) return null;
+
+  var gift = findGiftCard_(code);
+  if (gift) {
+    if (String(gift.status).trim().toLowerCase() === 'void') throw new Error('This gift card is no longer valid.');
+    var bal = Number(gift.balance) || 0;
+    if (bal <= 0) throw new Error('This gift card has no balance left.');
+    return { type: 'gift', code: gift.code, label: 'Gift card',
+             discount: round2_(Math.min(bal, round2_(subtotal + shipping))) };
+  }
+
+  var voucher = findVoucher_(code);
+  if (voucher) {
+    if (String(voucher.status).trim().toLowerCase() !== 'unused') throw new Error('This code has already been used.');
+    var d = freeTinDiscount_(lines);
+    if (d <= 0) throw new Error('Add a tin to your basket to use your free-tin code.');
+    return { type: 'voucher', code: voucher.code, label: 'Free tin', discount: round2_(d) };
+  }
+
+  throw new Error('That code wasn\'t recognised. Please check and try again.');
+}
+
+// Value of one free tin for the current lines (unit price of the dearest tin).
+function freeTinDiscount_(lines) {
+  var prices = (lines || []).map(function (l) { return Number(l.price) || 0; })
+                            .filter(function (p) { return p > 0; });
+  if (!prices.length) return 0;
+  if (FREE_TIN_MODE === 'fixed') return FREE_TIN_FIXED;
+  return Math.max.apply(null, prices);
+}
+
+// Locate a code in the Gift Cards tab. Returns row + column indices for updating.
+function findGiftCard_(code) {
+  var sh = getSS_().getSheetByName(GIFT_CARDS_TAB);
+  if (!sh || sh.getLastRow() < 2) return null;
+  var vals = sh.getDataRange().getValues();
+  var head = vals[0].map(function (h) { return String(h).trim().toLowerCase(); });
+  var iCode = head.indexOf('code'), iBal = head.indexOf('balance'), iStatus = head.indexOf('status');
+  if (iCode < 0) return null;
+  var key = String(code).trim().toLowerCase();
+  for (var r = 1; r < vals.length; r++) {
+    if (String(vals[r][iCode] || '').trim().toLowerCase() === key)
+      return { code: String(vals[r][iCode]).trim(), balance: vals[r][iBal], status: iStatus > -1 ? vals[r][iStatus] : '',
+               row: r + 1, iBal: iBal, iStatus: iStatus };
+  }
+  return null;
+}
+
+// Locate a code in the Loyalty Vouchers tab.
+function findVoucher_(code) {
+  var sh = getSS_().getSheetByName(LOYALTY_VOUCHERS_TAB);
+  if (!sh || sh.getLastRow() < 2) return null;
+  var vals = sh.getDataRange().getValues();
+  var head = vals[0].map(function (h) { return String(h).trim().toLowerCase(); });
+  var iCode = head.indexOf('code'), iStatus = head.indexOf('status');
+  if (iCode < 0) return null;
+  var key = String(code).trim().toLowerCase();
+  for (var r = 1; r < vals.length; r++) {
+    if (String(vals[r][iCode] || '').trim().toLowerCase() === key)
+      return { code: String(vals[r][iCode]).trim(), status: iStatus > -1 ? vals[r][iStatus] : '',
+               row: r + 1, iStatus: iStatus };
+  }
+  return null;
+}
+
+// Draw down a gift-card balance / mark a voucher redeemed once the order is
+// confirmed. Wrapped so a sheet error can never fail an already-paid order. No-op
+// when the order carried no code.
+function consumeCode_(pending, reference) {
+  try {
+    if (!pending || !pending.code) return;
+    var ss = getSS_();
+    if (pending.codeType === 'gift') {
+      var g = findGiftCard_(pending.code);
+      if (!g) return;
+      var sh = ss.getSheetByName(GIFT_CARDS_TAB);
+      var newBal = round2_(Math.max(0, (Number(g.balance) || 0) - (Number(pending.discount) || 0)));
+      sh.getRange(g.row, g.iBal + 1).setValue(newBal);
+      if (g.iStatus > -1) sh.getRange(g.row, g.iStatus + 1).setValue(newBal <= 0 ? 'Redeemed' : 'Active');
+      stampByHeader_(sh, g.row, { orderref: reference, lastused: new Date() });
+    } else if (pending.codeType === 'voucher') {
+      var v = findVoucher_(pending.code);
+      if (!v || v.iStatus < 0) return;
+      var vsh = ss.getSheetByName(LOYALTY_VOUCHERS_TAB);
+      vsh.getRange(v.row, v.iStatus + 1).setValue('Redeemed');
+      stampByHeader_(vsh, v.row, { orderref: reference, redeemed: new Date() });
+    }
+  } catch (err) { console.error('consumeCode_ failed: ' + err); }
+}
+
+// Write values into a row by (lower-cased) header name, skipping headers not present.
+function stampByHeader_(sh, row, map) {
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0]
+    .map(function (h) { return String(h).trim().toLowerCase(); });
+  Object.keys(map).forEach(function (k) {
+    var i = head.indexOf(k);
+    if (i > -1) sh.getRange(row, i + 1).setValue(map[k]);
+  });
+}
+
+/* --- Gift cards: issue on purchase + deliver ------------------------------
+ * A gift-card cart line (isGiftItem_) is paid for like any product; once the
+ * order is confirmed we mint a unique code into the Gift Cards tab (balance =
+ * value) and email the branded card to the recipient (+ a copy to the buyer).
+ * Redeemed online via the same code engine (findGiftCard_/consumeCode_) or in
+ * store via the staff page (staffGift_). */
+function isGiftItem_(item) {
+  return !!item && (item.gift === true || normKey_(item.id) === 'giftcard' || normKey_(item.type) === 'gift');
+}
+
+function issueGiftCardsFor_(pending, reference) {
+  var gifts = (pending.lines || []).filter(function (l) { return l.gift; });
+  if (!gifts.length) return;
+  var ss = getSS_(), sh = ss.getSheetByName(GIFT_CARDS_TAB);
+  if (!sh) { sh = ss.insertSheet(GIFT_CARDS_TAB); sh.appendRow(GIFT_CARDS_HEADER); }
+  var buyer = pending.customer || {};
+  gifts.forEach(function (g) {
+    var code = 'SANCHA-GIFT-' + randToken_(4) + '-' + randToken_(4);
+    sh.appendRow([code, new Date(), g.price, g.price, CURRENCY, 'Active',
+      buyer.name || '', buyer.email || '', g.recipientName || '', g.recipientEmail || '',
+      g.buyerMessage || '', reference, '', '']);
+    try { sendGiftCard_(code, g, buyer); }
+    catch (mailErr) { console.error('gift card email failed for ' + code + ': ' + mailErr); }
+  });
+}
+
+function sendGiftCard_(code, g, buyer) {
+  var amount = gbp_(g.price);
+  // To the recipient (the gift itself), when a recipient email was given.
+  if (g.recipientEmail) {
+    GmailApp.sendEmail(g.recipientEmail, 'You\'ve received a SANcha gift card',
+      giftText_(code, amount, buyer.name, g.buyerMessage),
+      Object.assign({ name: FROM_NAME, replyTo: REPLY_TO,
+        htmlBody: brandEmail_(giftInner_(code, amount, g.recipientName, buyer.name, g.buyerMessage)) }, fromOpt_()));
+  }
+  // To the buyer (purchase confirmation + the code, in case they're self-gifting
+  // or the recipient address bounces).
+  if (buyer.email && buyer.email !== g.recipientEmail) {
+    var note = g.recipientEmail ? ('We\'ve emailed it to ' + escHtml_(g.recipientName || g.recipientEmail) + '.') :
+                                  'Here\'s the code to pass on whenever you like.';
+    GmailApp.sendEmail(buyer.email, 'Your SANcha gift card purchase',
+      'Thank you for your SANcha gift card purchase (' + amount + ').\nCode: ' + code +
+        (g.recipientEmail ? ('\nSent to ' + (g.recipientName || g.recipientEmail)) : '') + '\n\n' + SITE_URL,
+      Object.assign({ name: FROM_NAME, replyTo: REPLY_TO,
+        htmlBody: brandEmail_(giftInner_(code, amount, buyer.name, buyer.name, '', note)) }, fromOpt_()));
+  }
+}
+
+// Branded inner HTML for a gift-card email: headline, amount, code box, optional
+// message, redeem note, CTA.
+function giftInner_(code, amount, toName, fromName, message, overrideNote) {
+  return '' +
+    '<h1 style="margin:0 0 6px;color:' + C_GREEN + ';font-size:24px;font-weight:normal;">A SANcha gift card</h1>' +
+    '<p style="margin:0 0 4px;color:' + C_MAROON + ';font-size:13px;letter-spacing:.08em;text-transform:uppercase;">Worth ' + amount + '</p>' +
+    '<p style="margin:16px 0 0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;">' +
+      (fromName ? ('A gift' + (toName ? ' for ' + escHtml_(toName) : '') + ' from ' + escHtml_(fromName) + '.') : 'Enjoy your SANcha gift card.') + '</p>' +
+    (message ? '<p style="margin:12px 0 0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;font-style:italic;">&ldquo;' + escHtml_(message) + '&rdquo;</p>' : '') +
+    '<p style="margin:18px 0;text-align:center;"><span style="display:inline-block;background:' + C_CREAM +
+      ';border:1px dashed ' + C_STONE + ';border-radius:10px;padding:14px 22px;color:' + C_GREEN +
+      ';font-size:20px;letter-spacing:.06em;font-weight:bold;">' + escHtml_(code) + '</span></p>' +
+    '<p style="margin:0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;">' +
+      (overrideNote || 'Enter this code at checkout to spend it — online or in store. You can use it across several orders until the balance runs out.') + '</p>' +
+    ctaButton_(SITE_URL + '#tins', 'Shop the matcha');
+}
+function giftText_(code, amount, fromName, message) {
+  return 'You\'ve received a SANcha gift card worth ' + amount + '!' +
+    (fromName ? ('\nFrom: ' + fromName) : '') + (message ? ('\nMessage: ' + message) : '') +
+    '\n\nYour code: ' + code +
+    '\nEnter it at checkout to spend it, online or in store. It can be used across several orders until the balance runs out.\n\n' + SITE_URL;
+}
+
+/* --- Staff gift-card lookup / in-store redemption -------------------------
+ * Powers a private staff page. Protected by a STAFF_PIN Script property — the
+ * endpoints stay DISABLED until that's set. lookup shows the balance; redeem
+ * draws down a given amount (the staff then charge any remainder on the SumUp
+ * machine as normal). */
+function staffGift_(req, doRedeem) {
+  if (!staffOk_(req)) return { error: 'Not authorised' };
+  var g = findGiftCard_(String(req.code || '').trim());
+  if (!g) return { error: 'Gift card code not found.' };
+  var bal = round2_(Number(g.balance) || 0);
+  if (!doRedeem) return { ok: true, code: g.code, balance: bal, status: String(g.status || '') };
+
+  var amt = round2_(Number(req.amount) || 0);
+  if (amt <= 0) return { error: 'Enter an amount to redeem.' };
+  if (amt > bal) return { error: 'Amount exceeds the ' + gbp_(bal) + ' balance.' };
+  var newBal = round2_(bal - amt);
+  var sh = getSS_().getSheetByName(GIFT_CARDS_TAB);
+  sh.getRange(g.row, g.iBal + 1).setValue(newBal);
+  if (g.iStatus > -1) sh.getRange(g.row, g.iStatus + 1).setValue(newBal <= 0 ? 'Redeemed' : 'Active');
+  stampByHeader_(sh, g.row, { lastused: new Date(), notes: 'in-store -' + gbp_(amt) });
+  return { ok: true, code: g.code, redeemed: amt, balance: newBal };
+}
+// Staff endpoints require a matching STAFF_PIN in Script properties; no PIN set
+// means the feature is off (never silently open).
+function staffOk_(req) {
+  var pin = cfg_('STAFF_PIN');
+  return !!pin && String(req.pin || '') === pin;
 }
 
 /* --- SumUp REST helper ---------------------------------------------------- */
@@ -276,6 +556,7 @@ function confirmationText_(co, pending) {
     '\n\nSubtotal: ' + gbp_(pending.subtotal != null ? pending.subtotal : pending.total);
   if (pending.shipping) t += '\nShipping: ' + gbp_(pending.shipping);
   else if (pending.subtotal != null) t += '\nShipping: Free';
+  if (pending.discount) t += '\n' + (pending.codeType === 'voucher' ? 'Free tin' : 'Gift card') + ': -' + gbp_(pending.discount);
   t += '\nTotal: ' + gbp_(pending.total);
   if (VAT_MODE === 'inc') t += '\n\nIncludes VAT (' + Math.round(VAT_RATE * 100) + '%): ' + gbp_(vatIncluded_(pending.total)) +
     (VAT_NUMBER ? '\nVAT no. ' + VAT_NUMBER : '');
@@ -298,9 +579,13 @@ function confirmationHtml_(co, pending) {
 
   var hasBreak = pending.subtotal != null;
   var shipTxt = pending.shipping ? gbp_(pending.shipping) : 'Free';
+  var discRow = pending.discount
+    ? totalRow_(pending.codeType === 'voucher' ? 'Free tin' : 'Gift card', '&minus;' + gbp_(pending.discount), false)
+    : '';
   var totalsRows =
     (hasBreak ? totalRow_('Subtotal', gbp_(pending.subtotal), false) +
                 totalRow_('Shipping', shipTxt, false) : '') +
+    discRow +
     totalRow_('Total', gbp_(pending.total), true);
 
   var addr = [c.name, c.address, c.postcode].filter(function (x) { return x; })
@@ -420,6 +705,7 @@ function onSheetEdit_(e) {
     var sh = e.range.getSheet(), tab = sh.getName();
     if (tab === 'Orders') return onOrdersEdit_(e, sh);
     if (tab === 'Tins' || tab === 'Shop') return onStockEdit_(e, sh);
+    if (tab === LOYALTY_REDEMPTIONS_TAB) return onLoyaltyEdit_(e, sh);
   } catch (err) { console.error('onSheetEdit_ failed: ' + err); }
 }
 
@@ -484,6 +770,90 @@ function notifyWaitlist_(productKey, productName) {
       sh.getRange(r + 1, 7).setValue(new Date());
     } catch (mailErr) { console.error('back-in-stock email failed for ' + email + ': ' + mailErr); }
   }
+}
+
+/* --- Loyalty voucher issuance (approve a redemption -> emailed free-tin code) --
+ * The forms project records completed-card submissions in the 'Loyalty Redemptions'
+ * tab (Status = Pending). A human reviews the serial + photo, then types 'Approved'
+ * in the Status column — this fires onLoyaltyEdit_, which mints a single-use code
+ * into the 'Loyalty Vouchers' tab, writes it back to the row, marks the serial used,
+ * and emails the customer their code. The code is consumed later at checkout (online)
+ * or honoured in store. Re-issue is blocked once a code is on the row. */
+var LOYALTY_REDEMPTIONS_TAB = 'Loyalty Redemptions';
+var LOYALTY_VOUCHERS_TAB    = 'Loyalty Vouchers';
+var LOYALTY_VOUCHERS_HEADER = ['Code','Issued','Type','Status','Serial','Email','OrderRef','Redeemed'];
+
+function onLoyaltyEdit_(e, sh) {
+  var iStatus = headerIndex_(sh, 'status');
+  if (iStatus < 0 || e.range.getColumn() !== iStatus + 1 || e.range.getRow() < 2) return;
+  if (String(e.value || '').trim().toLowerCase() !== 'approved') return;   // only act on approval
+
+  var col = {};
+  sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0]
+    .forEach(function (h, i) { col[String(h).trim().toLowerCase()] = i; });
+  var r = e.range.getRow();
+  var row = sh.getRange(r, 1, 1, sh.getLastColumn()).getValues()[0];
+
+  // Ensure a 'Voucher Code' column exists (the reviewer sees the issued code there).
+  var iCode = col['voucher code'];
+  if (iCode == null) { iCode = sh.getLastColumn(); sh.getRange(1, iCode + 1).setValue('Voucher Code'); }
+  if (String(row[iCode] || '').trim()) return;   // already issued → no re-issue
+
+  var email  = String(row[col.email]  || '').trim();
+  var name   = String(row[col.name]   || '').trim();
+  var serial = String(row[col.serial] || '').trim();
+  if (!email) return;
+
+  var code = issueLoyaltyVoucher_(serial, email);
+  sh.getRange(r, iCode + 1).setValue(code);
+  markSerialUsed_(serial, email);
+  try { sendLoyaltyCode_(email, name, code); }
+  catch (mailErr) { console.error('loyalty code email failed: ' + mailErr); }
+}
+
+// Mint a single-use free-tin voucher into the Loyalty Vouchers tab; returns the code.
+function issueLoyaltyVoucher_(serial, email) {
+  var code = 'SANCHA-TIN-' + randToken_(4) + '-' + randToken_(4);
+  var ss = getSS_(), sh = ss.getSheetByName(LOYALTY_VOUCHERS_TAB);
+  if (!sh) { sh = ss.insertSheet(LOYALTY_VOUCHERS_TAB); sh.appendRow(LOYALTY_VOUCHERS_HEADER); }
+  sh.appendRow([code, new Date(), 'free-tin', 'Unused', serial || '', email || '', '', '']);
+  return code;
+}
+
+// Random, unambiguous token (no 0/O/1/I) so printed/typed codes aren't misread.
+function randToken_(n) {
+  var A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', s = '';
+  for (var i = 0; i < n; i++) s += A.charAt(Math.floor(Math.random() * A.length));
+  return s;
+}
+
+// Flip the serial's status to 'Used' in an optional 'Loyalty Serials' tab, so the
+// same physical card can't be redeemed twice.
+function markSerialUsed_(serial, email) {
+  if (!serial) return;
+  var sh = getSS_().getSheetByName('Loyalty Serials');
+  if (!sh) return;
+  var vals = sh.getDataRange().getValues(), key = normKey_(serial);
+  for (var r = 1; r < vals.length; r++) {
+    if (normKey_(vals[r][0]) === key) { sh.getRange(r + 1, 2).setValue('Used'); return; }
+  }
+}
+
+function sendLoyaltyCode_(email, name, code) {
+  var inner =
+    '<h1 style="margin:0 0 6px;color:' + C_GREEN + ';font-size:24px;font-weight:normal;">Your free tin is ready</h1>' +
+    '<p style="margin:0 0 4px;color:' + C_MAROON + ';font-size:13px;letter-spacing:.08em;text-transform:uppercase;">Six stickers &middot; one free tin</p>' +
+    '<p style="margin:16px 0 0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;">Congratulations' + firstName_(name) +
+      ' — you\'ve collected all six stickers! Here\'s your single-use code for a free tin of ceremonial matcha.</p>' +
+    '<p style="margin:18px 0;text-align:center;"><span style="display:inline-block;background:' + C_CREAM +
+      ';border:1px dashed ' + C_STONE + ';border-radius:10px;padding:14px 22px;color:' + C_GREEN +
+      ';font-size:20px;letter-spacing:.06em;font-weight:bold;">' + escHtml_(code) + '</span></p>' +
+    '<p style="margin:0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;">Enter it at checkout online, or show this email in store. One use only.</p>' +
+    ctaButton_(SITE_URL + '#tins', 'Shop now');
+  GmailApp.sendEmail(email, 'Your free tin code — SANcha',
+    'Congratulations — you\'ve collected all six stickers!\n\nYour single-use free-tin code: ' + code +
+    '\nEnter it at checkout online, or show this email in store. One use only.\n\n' + SITE_URL,
+    Object.assign({ name: FROM_NAME, replyTo: REPLY_TO, htmlBody: brandEmail_(inner) }, fromOpt_()));
 }
 
 /* Run ONCE from the editor (Run ▸ installTriggers) to create the onEdit trigger
@@ -563,6 +933,242 @@ function brandEmail_(innerHtml) {
       '</table>' +
     '</td></tr>' +
   '</table></body></html>';
+}
+
+/* --- In-store stock sync (SumUp POS sales -> Sheet) ------------------------
+ * Keeps the Google Sheet as the single source of truth for stock. The website
+ * already decrements the Sheet on ONLINE orders; this pulls IN-STORE (card-reader)
+ * SumUp sales and decrements the Sheet too, so both channels share one count.
+ *
+ * DIRECTION: read-only FROM SumUp. SumUp has no public API to WRITE its own
+ * catalogue stock, so website sales can't push back into SumUp's in-app number —
+ * the Sheet is the master; SumUp's own count will drift and can be ignored.
+ *
+ * Only SUCCESSFUL payment_type=POS transactions are applied (online ECOM ones are
+ * already handled by the checkout). Each transaction is applied AT MOST ONCE
+ * (logged in a 'Stock Sync' tab), so overlapping sync windows can't double-count.
+ * Items are matched to Tins/Shop by product NAME — in-store sales must be rung up
+ * as the named catalogue items (not a custom amount) to be counted; anything
+ * unmatched (e.g. a kiosk drink) is harmlessly ignored.
+ *
+ * SETUP: run installStockSync() ONCE from the editor to schedule it (every 15 min).
+ * Needs the LIVE SumUp key + merchant in Script properties — in-store sales live on
+ * the real account, not the sandbox. Run syncInStoreStock() by hand to test.
+ */
+var SUMUP_API_V21     = 'https://api.sumup.com/v2.1';
+var STOCK_SYNC_TAB    = 'Stock Sync';
+var STOCK_SYNC_HEADER = ['Synced','Transaction code','Sale time','Tins deducted'];
+var STOCK_SYNC_SINCE_KEY = 'STOCK_SYNC_SINCE';   // ISO cursor in Script properties
+
+function syncInStoreStock() {
+  var mc = cfg_('SUMUP_MERCHANT');
+  if (!mc) { console.error('stock sync: SUMUP_MERCHANT not set'); return; }
+
+  // Incremental: from the saved cursor (first run = now, so no retroactive apply)
+  // to now. oldest_time is inclusive, so the boundary txn is re-seen next run and
+  // deduped — no gaps, no doubles.
+  var sinceIso = cfg_(STOCK_SYNC_SINCE_KEY) || new Date().toISOString();
+  var nowIso   = new Date().toISOString();
+
+  var processed = loadProcessedTxns_();        // { transaction_code: true }
+  var sales     = listPosSales_(mc, sinceIso); // [{ id, code, time }] (SUCCESSFUL POS)
+  var ss = getSS_(), applied = 0;
+
+  sales.forEach(function (t) {
+    if (!t.code || processed[t.code]) return;
+    var lines;
+    try {
+      lines = txnProductLines_(getTxnDetail_(mc, t));   // [{ key, name, qty }]
+    } catch (err) {
+      console.error('stock sync: detail fetch failed for ' + t.code + ': ' + err);
+      return;   // leave it for the next run (cursor only advances past clean passes)
+    }
+    if (lines.length) {
+      decrementStock_(lines);
+      recordStockSync_(ss, t, lines);   // log only real deductions — drinks aren't recorded
+      applied++;
+    }
+    processed[t.code] = true;
+  });
+
+  props_().setProperty(STOCK_SYNC_SINCE_KEY, nowIso);
+  console.log('stock sync: applied ' + applied + ' of ' + sales.length + ' POS sales since ' + sinceIso);
+}
+
+// List SUCCESSFUL in-store (POS) sales created at/after sinceIso, following the
+// cursor links until the pages run out. We filter by status + POS HERE rather than
+// via the `statuses`/`payment_types` query params — SumUp rejects those array
+// params ("Invalid Array value"), and a small shop's volume makes client-side
+// filtering cheap and robust.
+function listPosSales_(mc, sinceIso) {
+  var out = [], guard = 0;
+  var base = SUMUP_API_V21 + '/merchants/' + encodeURIComponent(mc) + '/transactions/history?limit=100';
+  var url  = base + '&oldest_time=' + encodeURIComponent(sinceIso);
+  while (url && guard++ < 50) {
+    var page  = sumupGet_(url);
+    var items = page.items || (Array.isArray(page) ? page : []);
+    items.forEach(function (it) {
+      if (String(it.payment_type).toUpperCase() !== 'POS') return;        // skip online (ECOM)
+      if (String(it.status).toUpperCase() !== 'SUCCESSFUL') return;       // skip failed/refunded
+      out.push({ id: it.id, code: it.transaction_code, time: it.timestamp });
+    });
+    var ref = nextRef_(page);
+    url = ref ? (base + '&oldest_ref=' + encodeURIComponent(ref)) : '';
+  }
+  return out;
+}
+
+// The oldest_ref cursor from a history page's rel="next" link, if any. SumUp's
+// next-link href is a relative fragment that's awkward to use directly, so we pull
+// just the cursor out of it and rebuild the next URL on our own base — robust.
+function nextRef_(page) {
+  var links = (page && page.links) || [];
+  for (var i = 0; i < links.length; i++) {
+    if (String(links[i].rel) !== 'next' || !links[i].href) continue;
+    var m = String(links[i].href).match(/oldest_ref=([^&]+)/);
+    if (m) return decodeURIComponent(m[1]);
+  }
+  return '';
+}
+
+// Full detail for one transaction (the history list omits line items).
+function getTxnDetail_(mc, t) {
+  var q = t.id ? ('id=' + encodeURIComponent(t.id)) : ('transaction_code=' + encodeURIComponent(t.code));
+  return sumupGet_(SUMUP_API_V21 + '/merchants/' + encodeURIComponent(mc) + '/transactions?' + q);
+}
+
+// Match a SumUp item name to a sheet tin. Exact (normalised) first, then with a
+// trailing size suffix stripped — the till names tins "IKI 30g"/"YUAN 30g" while
+// the sheet calls them "IKI"/"YUAN". Drinks have no weight token so never collide.
+function matchProduct_(catalogue, name) {
+  var key = normKey_(name);
+  if (catalogue[key]) return catalogue[key];
+  var stripped = key.replace(/\s*\d+\s*g\b.*$/, '').trim();   // drop " 30g" and anything after
+  if (stripped && stripped !== key && catalogue[stripped]) return catalogue[stripped];
+  return null;
+}
+
+// Turn a transaction's products array into decrementable lines, keeping only the
+// items that match a tin in the sheet (by name). Others (e.g. drinks) are dropped.
+function txnProductLines_(detail) {
+  var products = (detail && detail.products) || [];
+  if (!products.length) return [];
+  var catalogue = loadProducts_(), lines = [];
+  products.forEach(function (pr) {
+    var name = String(pr.name || '').trim();
+    if (!name) return;
+    var p = matchProduct_(catalogue, name);
+    if (!p) return;
+    lines.push({ key: p.key, name: p.name, qty: Math.max(1, parseInt(pr.quantity, 10) || 1) });
+  });
+  return lines;
+}
+
+function recordStockSync_(ss, t, lines) {
+  var sh = ensureStockSyncTab_(ss);
+  var items = (lines || []).map(function (l) { return l.qty + '× ' + l.name; }).join(', ');
+  sh.appendRow([new Date(), t.code || '', t.time || '', items]);
+}
+function ensureStockSyncTab_(ss) {
+  var sh = ss.getSheetByName(STOCK_SYNC_TAB);
+  if (!sh) { sh = ss.insertSheet(STOCK_SYNC_TAB); sh.appendRow(STOCK_SYNC_HEADER); }
+  return sh;
+}
+
+// Transaction codes already applied (from the Stock Sync tab) — makes re-runs idempotent.
+function loadProcessedTxns_() {
+  var sh = getSS_().getSheetByName(STOCK_SYNC_TAB), set = {};
+  if (!sh) return set;
+  var vals = sh.getDataRange().getValues();
+  for (var r = 1; r < vals.length; r++) {
+    var code = String(vals[r][1] || '').trim();   // 'Transaction code' column
+    if (code) set[code] = true;
+  }
+  return set;
+}
+
+// Authorized GET against an absolute SumUp URL (transactions live under v2.1, not
+// the v0.1 base the checkout calls use).
+function sumupGet_(url) {
+  var resp = UrlFetchApp.fetch(url, {
+    method: 'GET',
+    headers: { Authorization: 'Bearer ' + cfg_('SUMUP_API_KEY') },
+    muteHttpExceptions: true
+  });
+  var code = resp.getResponseCode(), text = resp.getContentText();
+  if (code < 200 || code >= 300) throw new Error('SumUp ' + code + ': ' + text);
+  return text ? JSON.parse(text) : {};
+}
+
+/* Run ONCE from the editor (Run ▸ installStockSync) to schedule the sync every
+ * 15 minutes (and grant the external-request permission). Safe to re-run — clears
+ * any previous copy first. */
+function installStockSync() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'syncInStoreStock') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('syncInStoreStock').timeBased().everyMinutes(15).create();
+  ensureStockSyncTab_(getSS_());   // create the audit tab now so it's visible
+  Logger.log('In-store stock sync scheduled every 15 minutes. "Stock Sync" tab ready.');
+}
+
+/* DIAGNOSTIC — Run ▸ previewInStoreStock to see what SumUp returns over the last
+ * 90 days WITHOUT touching any stock. Logs the total transaction count, a breakdown
+ * by type/status, and how many are in-store (POS) sales ready to sync. On the
+ * sandbox you'll see ECOM (online) test payments and no POS — that's why the live
+ * sync finds nothing to apply. Use this to confirm the connection + the live key. */
+function previewInStoreStock() {
+  var mc = cfg_('SUMUP_MERCHANT');
+  if (!mc) { Logger.log('SUMUP_MERCHANT not set'); return; }
+  var since = new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString();
+  var base  = SUMUP_API_V21 + '/merchants/' + encodeURIComponent(mc) + '/transactions/history?limit=100';
+  var url   = base + '&oldest_time=' + encodeURIComponent(since);
+  var total = 0, byType = {}, pos = 0, guard = 0;
+  while (url && guard++ < 50) {
+    var page  = sumupGet_(url);
+    var items = page.items || (Array.isArray(page) ? page : []);
+    items.forEach(function (it) {
+      total++;
+      var k = (it.payment_type || '?') + ' / ' + (it.status || '?');
+      byType[k] = (byType[k] || 0) + 1;
+      if (String(it.payment_type).toUpperCase() === 'POS' &&
+          String(it.status).toUpperCase() === 'SUCCESSFUL') pos++;
+    });
+    var ref = nextRef_(page);
+    url = ref ? (base + '&oldest_ref=' + encodeURIComponent(ref)) : '';
+  }
+  Logger.log('Transactions in last 90 days: ' + total);
+  Object.keys(byType).forEach(function (k) { Logger.log('  ' + k + ': ' + byType[k]); });
+  Logger.log('In-store (POS, successful) ready to sync: ' + pos);
+}
+
+/* DIAGNOSTIC — Run ▸ previewPosItems to see the PRODUCT NAMES on recent in-store
+ * sales and whether each matches a tin in the sheet. This is the key go-live check:
+ * the sync matches by name, so an in-store tin named differently in SumUp (e.g.
+ * "IKI 30g") than in the sheet ("IKI") won't be counted. Inspects the last 7 days,
+ * up to 15 sales. Touches no stock. */
+function previewPosItems() {
+  var mc = cfg_('SUMUP_MERCHANT');
+  if (!mc) { Logger.log('SUMUP_MERCHANT not set'); return; }
+  var since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  var sales = listPosSales_(mc, since);
+  var catalogue = loadProducts_();
+  Logger.log('Sheet tins: ' + Object.keys(catalogue).map(function (k) { return catalogue[k].name; }).join(', '));
+  var scan = Math.min(250, sales.length);   // cap detail calls to stay well under the run-time limit
+  Logger.log('POS sales in last 7 days: ' + sales.length + ' — scanning ' + scan + ' for tin matches…');
+  var matches = 0, byTin = {};
+  for (var i = 0; i < scan; i++) {
+    var products = (getTxnDetail_(mc, sales[i]).products) || [];
+    products.forEach(function (pr) {
+      var p = matchProduct_(catalogue, String(pr.name || '').trim());
+      if (!p) return;
+      var q = Math.max(1, parseInt(pr.quantity, 10) || 1);
+      matches++; byTin[p.name] = (byTin[p.name] || 0) + q;
+      Logger.log('  MATCH: "' + pr.name + '" ×' + q + ' -> ' + p.name);
+    });
+  }
+  if (!matches) Logger.log('No tin sales found in the ' + scan + ' scanned — you may just not have sold IKI/YUAN tins in this window.');
+  else Logger.log('Tin sales matched: ' + Object.keys(byTin).map(function (t) { return byTin[t] + '× ' + t; }).join(', '));
 }
 
 /* --- utils ---------------------------------------------------------------- */

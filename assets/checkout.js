@@ -26,6 +26,17 @@
     else c.push({ id: id, name: name, price: Number(price) || 0, qty: 1, image: image || "" });
     saveCart(c); open();
   }
+  // Gift cards are distinct cart lines (unique id so they never merge) carrying
+  // their own amount + recipient. qty is always 1 — no stepper shown in the drawer.
+  function addGift(amount, recipientName, recipientEmail, message) {
+    var amt = Number(amount) || 0;
+    if (amt <= 0) return;
+    var c = getCart();
+    c.push({ id: "gift-" + Date.now() + "-" + Math.floor(Math.random() * 1e4), gift: true,
+      name: "Gift card", price: amt, giftAmount: amt, qty: 1,
+      recipientName: recipientName || "", recipientEmail: recipientEmail || "", message: message || "" });
+    saveCart(c); open();
+  }
   function setQty(id, qty) {
     var c = getCart().map(function (x) { if (x.id === id) x.qty = qty; return x; })
                      .filter(function (x) { return x.qty > 0; });
@@ -66,6 +77,14 @@
     var wrap = el("cart-items"); if (!wrap) return;
     var c = getCart();
     wrap.innerHTML = c.map(function (x) {
+      if (x.gift) {
+        var to = x.recipientName || x.recipientEmail;
+        return '<div class="cart-line gift-line">' +
+          '<div class="nm"><b>' + esc(x.name) + '</b><span>' + money(x.price) +
+            (to ? ' &middot; to ' + esc(to) : '') + '</span>' +
+            '<button class="cart-rm" data-rm="' + esc(x.id) + '">Remove</button></div>' +
+          '<div class="lp">' + money(x.price) + '</div></div>';
+      }
       return '<div class="cart-line">' +
         (x.image ? '<div class="cart-thumb"><img src="' + esc(x.image) + '" alt="" loading="lazy"></div>' : '') +
         '<div class="nm"><b>' + esc(x.name) + '</b><span>' + money(x.price) + ' each</span>' +
@@ -76,10 +95,11 @@
         '<div class="lp">' + money(x.price * x.qty) + '</div></div>';
     }).join("");
     var has = c.length > 0;
-    if (el("cart-empty"))   el("cart-empty").hidden   = has;
-    if (el("cart-sub-row")) el("cart-sub-row").hidden = !has;
-    if (el("cart-note"))    el("cart-note").hidden    = !has;
-    if (el("to-details"))   el("to-details").disabled = !has;
+    if (el("cart-empty"))    el("cart-empty").hidden    = has;
+    if (el("cart-sub-row"))  el("cart-sub-row").hidden  = !has;
+    if (el("cart-code-box")) el("cart-code-box").hidden = !has;
+    if (el("cart-note"))     el("cart-note").hidden     = !has;
+    if (el("to-details"))    el("to-details").disabled  = !has;
     if (el("cart-subtotal"))el("cart-subtotal").textContent = money(total());
     renderShipBar();
   }
@@ -137,6 +157,8 @@
         '<div class="rev-totals">' +
           '<div class="rev-line"><span>Subtotal</span><span>' + money(sub) + '</span></div>' +
           '<div class="rev-line"><span>Shipping</span><span>' + shipTxt + '</span></div>' +
+          ((res && res.discount) ? '<div class="rev-line"><span>' + esc(res.discountLabel || "Discount") +
+            '</span><span>&minus;' + money(res.discount) + '</span></div>' : '') +
           '<div class="rev-line rev-grand"><span>Total</span><b>' + money(tot) + '</b></div></div>' +
         '<div class="rev-sec rev-pay"><span class="rev-k">Payment</span>' +
           '<div class="rev-note">Pay securely by card, Apple&nbsp;Pay or Google&nbsp;Pay below.</div></div>' +
@@ -217,6 +239,20 @@
     return d[m][n];
   }
 
+  // A gift-card / loyalty-voucher code the shopper applied in the basket. Sent to
+  // the server, which validates it and prices the discount (never trusted here).
+  var appliedCode = "";
+  function applyCodeFromInput() {
+    var inp = el("cart-code"), msg = el("cart-code-msg");
+    appliedCode = (inp && inp.value || "").trim();
+    if (!msg) return;
+    msg.hidden = false;
+    msg.className = "cart-code-msg" + (appliedCode ? " ok" : "");
+    msg.textContent = appliedCode
+      ? "Code added — your discount is applied at payment."
+      : "Enter a code above.";
+  }
+
   var _lastCustomer = null;   // kept so a declined payment can retry with a fresh checkout
   function startCheckout(customer) {
     if (!getCart().length) return;
@@ -228,10 +264,11 @@
     if (el("pay-summary")) el("pay-summary").innerHTML = renderReview(null);
     var card = el("sumup-card");
     if (card) card.innerHTML = "<p style='color:#6a6a60;font-size:14px'>Loading secure payment…</p>";
-    post({ action: "createCheckout", cart: getCart(), customer: customer })
+    post({ action: "createCheckout", cart: getCart(), customer: customer, code: appliedCode || undefined })
       .then(function (res) {
         console.log("[checkout] createCheckout response:", res);
         if (!res || res.error) throw new Error((res && res.error) || "createCheckout failed");
+        if (res.freeOrder) { showFreeOrder(res); return; }   // code covered the whole order
         if (!res.checkoutId) throw new Error("No checkout id returned — please try again.");
         // Real figures from the server (authoritative) — show shipping + the
         // actual amount the card will be charged, so there are no surprises.
@@ -240,6 +277,37 @@
         mountWidget(res.checkoutId);
       })
       .catch(payError);
+  }
+
+  // The applied code covered the whole order (£0 to pay) — SumUp can't take a £0
+  // card payment, so there's no widget. Show the summary + a "Place order" button
+  // that records the order via placeFreeOrder.
+  function showFreeOrder(res) {
+    if (el("pay-summary")) el("pay-summary").innerHTML = renderReview(res);
+    var card = el("sumup-card");
+    if (card) card.innerHTML =
+      '<p style="margin:0 0 12px;color:#6a6a60;font-size:14px">Your code covers the whole order — nothing to pay.</p>' +
+      '<button class="btn btn-solid cart-full" id="place-free" type="button">Place order</button>';
+    var btn = el("place-free");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      btn.disabled = true; btn.textContent = "Placing…";
+      showStep("processing");
+      post({ action: "placeFreeOrder", reference: res.reference })
+        .then(function (r) {
+          console.log("[checkout] placeFreeOrder response:", r);
+          if (r && r.ok) {
+            appliedCode = "";
+            localStorage.removeItem(CART_KEY); renderCount(); renderDrawer();
+            if (el("done-msg")) el("done-msg").textContent =
+              "Your order (" + (r.reference || "") + ") is confirmed. A confirmation email is on its way.";
+            showStep("done");
+          } else {
+            finalizeError(r && r.error ? r.error : null);
+          }
+        })
+        .catch(function (e) { console.error("[checkout]", e); finalizeError(null); });
+    });
   }
 
   // Live SumUp widget instance. Must be unmounted before re-mounting — leaving a
@@ -278,6 +346,7 @@
       .then(function (res) {
         console.log("[checkout] finalizeOrder response:", res);
         if (res && res.ok) {
+          appliedCode = "";
           localStorage.removeItem(CART_KEY); renderCount(); renderDrawer();
           if (res.reference && el("done-msg"))
             el("done-msg").textContent = "Your order (" + res.reference + ") is confirmed. A confirmation email is on its way.";
@@ -394,6 +463,7 @@
       if (em) { em.value = fix.getAttribute("data-email"); em.focus(); }
       _emailConfirmed = ""; clearDetailsErr(); return;
     }
+    if (t.id === "cart-code-apply") { applyCodeFromInput(); return; }
     if (t.closest("#cart-btn")) { open(); return; }
     if (t.classList.contains("cart-close") || t.closest("[data-close]")) { close(); return; }
     if (t.id === "cart-overlay") { close(); return; }
@@ -407,6 +477,6 @@
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
 
   /* ---- expose for product buttons ----------------------------------------- */
-  window.SANchaCart = { add: add, open: open, close: close, count: count, total: total };
+  window.SANchaCart = { add: add, addGift: addGift, open: open, close: close, count: count, total: total };
   renderCount();
 })();
