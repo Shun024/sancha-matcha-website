@@ -52,6 +52,15 @@ function cfg_(k)     { return props_().getProperty(k) || ''; }
 function getSS_()    { var id = cfg_('SHEET_ID'); return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet(); }
 function json_(obj)  { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
 
+// Version marker — open the web app's /exec URL in a browser to confirm THIS code
+// is the DEPLOYED version. If you see this text (with "v2" + staffLogin), the
+// latest code is live. If not, redeploy: Deploy ▸ Manage deployments ▸ New version.
+function doGet() {
+  return ContentService.createTextOutput(
+    'SANcha checkout backend v2 — actions: createCheckout, finalizeOrder, placeFreeOrder, ' +
+    'staffLogin, lookupGift, redeemGift, notifyMe. If you can read this, the latest code is deployed.');
+}
+
 function doPost(e) {
   try {
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
