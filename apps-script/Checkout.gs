@@ -1133,6 +1133,23 @@ function resetStockSyncCursor() {
   Logger.log('Stock sync cursor reset to now — only sales after this point will be applied.');
 }
 
+/* Run ONCE from the editor (Run ▸ setupGiftLoyaltyTabs) before go-live to pre-create
+ * the gift-card + loyalty-voucher + loyalty-serials tabs with headers, so you can
+ * see the columns ahead of time. Safe to re-run (only creates what's missing). The
+ * 'Loyalty Redemptions' tab is created by the Forms project on first submission. */
+function setupGiftLoyaltyTabs() {
+  var ss = getSS_();
+  ensureTab_(ss, GIFT_CARDS_TAB, GIFT_CARDS_HEADER);
+  ensureTab_(ss, LOYALTY_VOUCHERS_TAB, LOYALTY_VOUCHERS_HEADER);
+  ensureTab_(ss, 'Loyalty Serials', ['Serial', 'Status']);
+  Logger.log('Ready: ' + GIFT_CARDS_TAB + ', ' + LOYALTY_VOUCHERS_TAB + ', Loyalty Serials.');
+}
+function ensureTab_(ss, name, header) {
+  var sh = ss.getSheetByName(name);
+  if (!sh) { sh = ss.insertSheet(name); sh.appendRow(header); }
+  return sh;
+}
+
 /* DIAGNOSTIC — Run ▸ previewInStoreStock to see what SumUp returns over the last
  * 90 days WITHOUT touching any stock. Logs the total transaction count, a breakdown
  * by type/status, and how many are in-store (POS) sales ready to sync. On the
