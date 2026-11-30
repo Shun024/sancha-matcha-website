@@ -948,18 +948,19 @@ function brandEmail_(innerHtml) {
   '</table></body></html>';
 }
 
-/* --- In-store stock sync (SumUp POS sales -> Sheet) ------------------------
+/* --- In-store stock sync (SumUp in-store sales -> Sheet) -------------------
  * Keeps the Google Sheet as the single source of truth for stock. The website
- * already decrements the Sheet on ONLINE orders; this pulls IN-STORE (card-reader)
- * SumUp sales and decrements the Sheet too, so both channels share one count.
+ * already decrements the Sheet on ONLINE orders; this pulls IN-STORE SumUp sales
+ * and decrements the Sheet too, so both channels share one count.
  *
  * DIRECTION: read-only FROM SumUp. SumUp has no public API to WRITE its own
  * catalogue stock, so website sales can't push back into SumUp's in-app number —
  * the Sheet is the master; SumUp's own count will drift and can be ignored.
  *
- * Only SUCCESSFUL payment_type=POS transactions are applied (online ECOM ones are
- * already handled by the checkout). Each transaction is applied AT MOST ONCE
- * (logged in a 'Stock Sync' tab), so overlapping sync windows can't double-count.
+ * Applies every SUCCESSFUL in-store transaction = any payment_type EXCEPT ECOM
+ * (the website's own online orders, already deducted at checkout). So card (POS),
+ * CASH, and fully-discounted £0 cash sales all count. Each transaction is applied
+ * AT MOST ONCE (logged in a 'Stock Sync' tab), so overlapping windows can't double-count.
  * Items are matched to Tins/Shop by product NAME — in-store sales must be rung up
  * as the named catalogue items (not a custom amount) to be counted; anything
  * unmatched (e.g. a kiosk drink) is harmlessly ignored.
@@ -984,7 +985,7 @@ function syncInStoreStock() {
   var nowIso   = new Date().toISOString();
 
   var processed = loadProcessedTxns_();        // { transaction_code: true }
-  var sales     = listPosSales_(mc, sinceIso); // [{ id, code, time }] (SUCCESSFUL POS)
+  var sales     = listPosSales_(mc, sinceIso); // [{ id, code, time }] (SUCCESSFUL in-store: card + cash)
   var ss = getSS_(), applied = 0;
 
   sales.forEach(function (t) {
@@ -1005,14 +1006,14 @@ function syncInStoreStock() {
   });
 
   props_().setProperty(STOCK_SYNC_SINCE_KEY, nowIso);
-  console.log('stock sync: applied ' + applied + ' of ' + sales.length + ' POS sales since ' + sinceIso);
+  console.log('stock sync: applied ' + applied + ' of ' + sales.length + ' in-store sales since ' + sinceIso);
 }
 
-// List SUCCESSFUL in-store (POS) sales created at/after sinceIso, following the
-// cursor links until the pages run out. We filter by status + POS HERE rather than
-// via the `statuses`/`payment_types` query params — SumUp rejects those array
-// params ("Invalid Array value"), and a small shop's volume makes client-side
-// filtering cheap and robust.
+// List SUCCESSFUL in-store sales created at/after sinceIso, following the cursor
+// links until the pages run out. In-store = every payment_type EXCEPT ECOM (the
+// website's online orders, already deducted at checkout) — so this includes POS
+// (card at the till), CASH, and fully-discounted £0 cash sales. We filter here,
+// not via `statuses`/`payment_types` query params (SumUp rejects those arrays).
 function listPosSales_(mc, sinceIso) {
   var out = [], guard = 0;
   var base = SUMUP_API_V21 + '/merchants/' + encodeURIComponent(mc) + '/transactions/history?limit=100';
@@ -1021,7 +1022,7 @@ function listPosSales_(mc, sinceIso) {
     var page  = sumupGet_(url);
     var items = page.items || (Array.isArray(page) ? page : []);
     items.forEach(function (it) {
-      if (String(it.payment_type).toUpperCase() !== 'POS') return;        // skip online (ECOM)
+      if (String(it.payment_type).toUpperCase() === 'ECOM') return;       // online — already deducted by the website
       if (String(it.status).toUpperCase() !== 'SUCCESSFUL') return;       // skip failed/refunded
       out.push({ id: it.id, code: it.transaction_code, time: it.timestamp });
     });
@@ -1161,7 +1162,7 @@ function previewInStoreStock() {
   var since = new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString();
   var base  = SUMUP_API_V21 + '/merchants/' + encodeURIComponent(mc) + '/transactions/history?limit=100';
   var url   = base + '&oldest_time=' + encodeURIComponent(since);
-  var total = 0, byType = {}, pos = 0, guard = 0;
+  var total = 0, byType = {}, inStore = 0, guard = 0;
   while (url && guard++ < 50) {
     var page  = sumupGet_(url);
     var items = page.items || (Array.isArray(page) ? page : []);
@@ -1169,15 +1170,15 @@ function previewInStoreStock() {
       total++;
       var k = (it.payment_type || '?') + ' / ' + (it.status || '?');
       byType[k] = (byType[k] || 0) + 1;
-      if (String(it.payment_type).toUpperCase() === 'POS' &&
-          String(it.status).toUpperCase() === 'SUCCESSFUL') pos++;
+      if (String(it.payment_type).toUpperCase() !== 'ECOM' &&
+          String(it.status).toUpperCase() === 'SUCCESSFUL') inStore++;
     });
     var ref = nextRef_(page);
     url = ref ? (base + '&oldest_ref=' + encodeURIComponent(ref)) : '';
   }
   Logger.log('Transactions in last 90 days: ' + total);
   Object.keys(byType).forEach(function (k) { Logger.log('  ' + k + ': ' + byType[k]); });
-  Logger.log('In-store (POS, successful) ready to sync: ' + pos);
+  Logger.log('In-store (non-ECOM, successful — card + cash) ready to sync: ' + inStore);
 }
 
 /* DIAGNOSTIC — Run ▸ previewPosItems to see the PRODUCT NAMES on recent in-store
