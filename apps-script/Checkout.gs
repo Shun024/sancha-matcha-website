@@ -205,11 +205,15 @@ var GIFT_CARDS_TAB = 'Gift Cards';
 var GIFT_CARDS_HEADER = ['Code','Issued','OriginalValue','Balance','Currency','Status',
   'BuyerName','BuyerEmail','RecipientName','RecipientEmail','Message','OrderRef','LastUsed','Notes'];
 var GIFT_MIN = 5, GIFT_MAX = 500;   // allowed purchase amount (GBP); UI offers £15/£25/£50 + custom
-// How the loyalty "free tin" applies. 'most_expensive' = the dearest tin in the
-// basket is free (default, switchable pending the client's decision); 'fixed' = a
-// set amount off (FREE_TIN_FIXED).
-var FREE_TIN_MODE  = 'most_expensive';
-var FREE_TIN_FIXED = 0;
+// How the loyalty "free tin" applies:
+//   'product'        = one specific tin is free (FREE_TIN_PRODUCT); only applies
+//                      when that tin is in the basket.
+//   'most_expensive' = the dearest tin in the basket is free.
+//   'fixed'          = a set amount off (FREE_TIN_FIXED).
+// CONFIRMED (client, 2026-11-30): customers can only redeem a free IKI tin.
+var FREE_TIN_MODE    = 'product';
+var FREE_TIN_PRODUCT = 'IKI';   // normalised match against the basket's tins
+var FREE_TIN_FIXED   = 0;
 
 // Validate a code against this order and return { type, code, discount, label },
 // or null if no code was supplied. Throws a friendly error for an invalid code.
@@ -230,17 +234,26 @@ function applyCode_(rawCode, lines, subtotal, shipping) {
   if (voucher) {
     if (String(voucher.status).trim().toLowerCase() !== 'unused') throw new Error('This code has already been used.');
     var d = freeTinDiscount_(lines);
-    if (d <= 0) throw new Error('Add a tin to your basket to use your free-tin code.');
+    if (d <= 0) throw new Error('Add ' + (FREE_TIN_MODE === 'product' ? ('an ' + FREE_TIN_PRODUCT) : 'a') +
+      ' tin to your basket to use your free-tin code.');
     return { type: 'voucher', code: voucher.code, label: 'Free tin', discount: round2_(d) };
   }
 
   throw new Error('That code wasn\'t recognised. Please check and try again.');
 }
 
-// Value of one free tin for the current lines (unit price of the dearest tin).
+// Value of the free tin for the current lines. In 'product' mode it's the unit
+// price of the required tin (and only applies when that tin is in the basket);
+// 'most_expensive' = the dearest tin; 'fixed' = a set amount. Gift-card lines
+// never count as a free tin.
 function freeTinDiscount_(lines) {
-  var prices = (lines || []).map(function (l) { return Number(l.price) || 0; })
-                            .filter(function (p) { return p > 0; });
+  lines = (lines || []).filter(function (l) { return !l.gift; });
+  if (FREE_TIN_MODE === 'product') {
+    var want = normKey_(FREE_TIN_PRODUCT), hit = null;
+    lines.forEach(function (l) { if (normKey_(l.key) === want || normKey_(l.name) === want) hit = l; });
+    return hit ? (Number(hit.price) || 0) : 0;
+  }
+  var prices = lines.map(function (l) { return Number(l.price) || 0; }).filter(function (p) { return p > 0; });
   if (!prices.length) return 0;
   if (FREE_TIN_MODE === 'fixed') return FREE_TIN_FIXED;
   return Math.max.apply(null, prices);
@@ -1110,6 +1123,14 @@ function installStockSync() {
   ScriptApp.newTrigger('syncInStoreStock').timeBased().everyMinutes(15).create();
   ensureStockSyncTab_(getSS_());   // create the audit tab now so it's visible
   Logger.log('In-store stock sync scheduled every 15 minutes. "Stock Sync" tab ready.');
+}
+
+/* Run RIGHT AFTER setting the stock baseline in the sheet: resets the sync so it
+ * only counts in-store sales from NOW on. Prevents a sale in the gap being counted
+ * both in your baseline and by the sync. */
+function resetStockSyncCursor() {
+  props_().setProperty(STOCK_SYNC_SINCE_KEY, new Date().toISOString());
+  Logger.log('Stock sync cursor reset to now — only sales after this point will be applied.');
 }
 
 /* DIAGNOSTIC — Run ▸ previewInStoreStock to see what SumUp returns over the last
