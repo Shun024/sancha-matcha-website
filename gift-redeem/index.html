@@ -5,113 +5,198 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Gift card redemption — SANcha (staff)</title>
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#293D30">
 <link rel="icon" type="image/png" href="../assets/favicon.png">
 <style>
   @font-face{font-family:'SuperWaffles';font-style:normal;font-weight:400 700;font-display:swap;src:url(../assets/fonts/superwaffles.woff2) format('woff2')}
   @font-face{font-family:'Bitter';font-style:normal;font-weight:400 700;font-display:swap;src:url(../assets/fonts/bitter-latin.woff2) format('woff2')}
   :root{--matcha-deep:#293D30;--forest:#1e2b22;--cream:#FFF4D6;--paper:#FFF4D6;--charcoal:#293D30;--stone:#c9b79a;--line:#e7ddbe;--maroon:#6C2C25}
   *{margin:0;padding:0;box-sizing:border-box}
-  body{font-family:'Bitter',serif;background:var(--paper);color:var(--charcoal);line-height:1.6;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px 20px}
-  .card{background:#fff;border:1px solid var(--line);border-radius:22px;padding:40px 32px;max-width:460px;width:100%;box-shadow:0 30px 60px rgba(40,51,26,.08)}
-  h1{font-family:'SuperWaffles',sans-serif;font-weight:600;font-size:30px;color:var(--forest);line-height:1.1;margin-bottom:4px}
-  .sub{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--maroon);margin-bottom:26px}
-  label{display:block;font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:#6a6a60;margin:16px 0 6px}
-  input{width:100%;background:var(--cream);border:1px solid var(--line);border-radius:12px;padding:13px 15px;color:var(--charcoal);font-family:'Bitter',serif;font-size:16px;outline:none}
-  input:focus{border-color:var(--matcha-deep)}
-  button{margin-top:18px;width:100%;background:var(--matcha-deep);color:var(--cream);border:0;border-radius:14px;padding:15px 20px;font-family:'Bitter',serif;font-size:12px;letter-spacing:.16em;text-transform:uppercase;cursor:pointer;transition:.3s}
+  body{font-family:'Bitter',serif;background:var(--paper);color:var(--charcoal);line-height:1.6;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:28px 18px 60px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:22px;padding:34px 30px;max-width:480px;width:100%;box-shadow:0 30px 60px rgba(40,51,26,.08);margin-top:24px}
+  h1{font-family:'SuperWaffles',sans-serif;font-weight:600;font-size:28px;color:var(--forest);line-height:1.1}
+  .sub{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--maroon);margin:2px 0 22px}
+  label{display:block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#6a6a60;margin:16px 0 6px;font-weight:600}
+  input{width:100%;background:var(--cream);border:1.5px solid var(--line);border-radius:12px;padding:14px 15px;color:var(--charcoal);font-family:'Bitter',serif;font-size:17px;outline:none}
+  input:focus-visible{border-color:var(--matcha-deep);box-shadow:0 0 0 3px rgba(41,61,48,.15)}
+  button{margin-top:18px;width:100%;background:var(--matcha-deep);color:var(--cream);border:0;border-radius:14px;padding:16px 20px;font-family:'Bitter',serif;font-size:13px;letter-spacing:.14em;text-transform:uppercase;cursor:pointer;transition:background .2s;min-height:52px}
   button:hover{background:var(--forest)}
+  button:focus-visible{outline:3px solid var(--maroon);outline-offset:2px}
   button:disabled{opacity:.55;cursor:default}
-  button.secondary{background:#fff;color:var(--matcha-deep);border:1px solid var(--line)}
-  button.secondary:hover{background:var(--cream)}
-  .msg{margin-top:16px;font-size:14px}
+  button.ghost{background:#fff;color:var(--matcha-deep);border:1.5px solid var(--line)}
+  button.ghost:hover{background:var(--cream)}
+  .msg{margin-top:14px;font-size:15px;min-height:1.2em}
   .msg.err{color:var(--maroon)}
   .msg.ok{color:var(--matcha-deep)}
-  .balance{margin-top:20px;padding:18px;border:1px dashed var(--stone);border-radius:14px;background:var(--cream);text-align:center}
-  .balance .amt{font-family:'SuperWaffles',sans-serif;font-size:34px;color:var(--maroon);display:block}
-  .balance .lbl{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#6a6a60}
   .hidden{display:none}
-  .foot{margin-top:24px;font-size:12px;color:#9a9a90;text-align:center}
+  .hello{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:4px}
+  .hello .signout{flex:none;font-size:13px;color:var(--matcha-deep);background:none;border:0;padding:4px;margin:0;width:auto;min-height:auto;text-transform:none;letter-spacing:0;cursor:pointer;text-decoration:underline}
+  .card-box{margin-top:22px;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .card-box .bal{background:var(--matcha-deep);color:var(--cream);padding:22px;text-align:center}
+  .card-box .bal .amt{font-family:'SuperWaffles',sans-serif;font-size:40px;line-height:1;display:block}
+  .card-box .bal .lbl{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--stone);margin-top:6px;display:block}
+  .meta{padding:16px 20px;display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:15px}
+  .meta dt{color:#8a8a80;font-size:12px;letter-spacing:.06em;text-transform:uppercase;align-self:center}
+  .meta dd{color:var(--charcoal);word-break:break-word}
+  .meta .status-active{color:var(--matcha-deep);font-weight:600}
+  .meta .status-redeemed{color:var(--maroon);font-weight:600}
+  .redeem-row{padding:4px 20px 20px}
+  .history{border-top:1px solid var(--line);padding:16px 20px}
+  .history h2{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#8a8a80;margin-bottom:10px;font-weight:600}
+  .history ul{list-style:none}
+  .history li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .history li:last-child{border-bottom:0}
+  .history .h-amt{color:var(--maroon);font-weight:600;white-space:nowrap}
+  .history .h-meta{color:#8a8a80;font-size:12.5px}
+  .foot{margin-top:22px;font-size:12.5px;color:#9a9a90;text-align:center}
 </style>
 </head>
 <body>
-  <div class="card">
-    <h1>Gift card redemption</h1>
+  <main class="card" aria-labelledby="title">
+    <h1 id="title">Gift card redemption</h1>
     <p class="sub">Staff only</p>
 
-    <label for="pin">Staff PIN</label>
-    <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter PIN">
+    <!-- Step 1: PIN sign-in -->
+    <form id="step-pin" novalidate>
+      <label for="pin">Your staff PIN</label>
+      <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="off" autofocus
+             aria-describedby="pin-msg" placeholder="Enter your PIN">
+      <button id="pin-go" type="submit">Continue</button>
+      <p class="msg" id="pin-msg" role="alert" aria-live="assertive"></p>
+    </form>
 
-    <label for="code">Gift card code</label>
-    <input id="code" type="text" autocapitalize="characters" autocomplete="off" placeholder="SANCHA-GIFT-XXXX-XXXX">
-    <button id="lookup" type="button">Check balance</button>
+    <!-- Step 2: look up + redeem a card -->
+    <section id="step-card" class="hidden" aria-labelledby="hello">
+      <div class="hello">
+        <h1 id="hello">Hi there</h1>
+        <button type="button" class="signout" id="signout">Sign out</button>
+      </div>
+      <p class="sub" style="margin-bottom:8px">Look up a gift card</p>
 
-    <div id="result" class="hidden">
-      <div class="balance"><span class="amt" id="bal-amt">£0.00</span><span class="lbl" id="bal-code"></span></div>
-      <label for="amount">Amount to redeem (£)</label>
-      <input id="amount" type="number" min="0" step="0.01" placeholder="0.00">
-      <button id="redeem" type="button">Redeem amount</button>
-    </div>
+      <form id="lookup-form" novalidate>
+        <label for="code">Gift card code</label>
+        <input id="code" name="code" type="text" autocapitalize="characters" autocomplete="off"
+               aria-describedby="card-msg" placeholder="SANCHA-GIFT-XXXX-XXXX">
+        <button id="lookup-go" type="submit">Check balance</button>
+      </form>
+      <p class="msg" id="card-msg" role="alert" aria-live="assertive"></p>
 
-    <p class="msg hidden" id="msg"></p>
+      <div id="card-details" class="card-box hidden">
+        <div class="bal"><span class="amt" id="bal-amt" role="status" aria-live="polite">£0.00</span><span class="lbl">Remaining balance</span></div>
+        <dl class="meta">
+          <dt>Code</dt><dd id="d-code"></dd>
+          <dt>For</dt><dd id="d-for"></dd>
+          <dt>Status</dt><dd id="d-status"></dd>
+        </dl>
+        <form id="redeem-form" class="redeem-row" novalidate>
+          <label for="amount">Amount to redeem (£)</label>
+          <input id="amount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
+          <button id="redeem-go" type="submit">Redeem amount</button>
+        </form>
+        <div class="history hidden" id="history">
+          <h2>Redemption history</h2>
+          <ul id="history-list"></ul>
+        </div>
+      </div>
+    </section>
+
     <p class="foot">Redeems from the card balance. Charge any remainder on the SumUp machine as usual.</p>
-  </div>
+  </main>
 
 <script>
   var ENDPOINT = "https://script.google.com/macros/s/AKfycbz05KCR_iDY4XhawaiE6Sh1tDdgsCr1-VcX7iMdqnqn9YXWgjAKEXMWUaDQelgDx-J6Gg/exec";
   var $ = function (id) { return document.getElementById(id); };
-  var pinEl = $("pin"), codeEl = $("code"), msgEl = $("msg"), resultEl = $("result");
-
-  // Remember the PIN for the session so staff don't retype it each lookup.
-  try { pinEl.value = sessionStorage.getItem("sancha_staff_pin") || ""; } catch (e) {}
+  var pin = "";
 
   function money(n) { return "£" + (Number(n) || 0).toFixed(2); }
-  function show(m, kind) { msgEl.className = "msg " + (kind || ""); msgEl.textContent = m; msgEl.classList.remove("hidden"); }
-  function clearMsg() { msgEl.classList.add("hidden"); msgEl.textContent = ""; }
-
+  function show(el, m, kind) { el.className = "msg " + (kind || ""); el.textContent = m || ""; }
+  function fmtTime(iso) {
+    var d = new Date(iso); if (isNaN(d)) return iso || "";
+    return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + " " +
+           d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  }
   function post(body) {
+    body.pin = pin;
     return fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) })
       .then(function (r) { return r.json(); });
   }
+  function busy(btn, on, label) { btn.disabled = on; btn.textContent = on ? "…" : label; }
 
-  function lookup() {
-    clearMsg(); resultEl.classList.add("hidden");
-    var pin = (pinEl.value || "").trim(), code = (codeEl.value || "").trim();
-    if (!pin) { show("Enter the staff PIN.", "err"); return; }
-    if (!code) { show("Enter a gift card code.", "err"); return; }
-    try { sessionStorage.setItem("sancha_staff_pin", pin); } catch (e) {}
-    var btn = $("lookup"); btn.disabled = true; btn.textContent = "Checking…";
-    post({ action: "lookupGift", pin: pin, code: code })
-      .then(function (res) {
-        btn.disabled = false; btn.textContent = "Check balance";
-        if (!res || res.error) { show((res && res.error) || "Something went wrong.", "err"); return; }
-        $("bal-amt").textContent = money(res.balance);
-        $("bal-code").textContent = res.code + (res.status ? " · " + res.status : "");
-        $("amount").value = "";
-        resultEl.classList.remove("hidden");
-      })
-      .catch(function () { btn.disabled = false; btn.textContent = "Check balance"; show("Network error — please try again.", "err"); });
+  /* Step 1 — sign in */
+  $("step-pin").addEventListener("submit", function (e) {
+    e.preventDefault();
+    pin = ($("pin").value || "").trim();
+    if (!pin) { show($("pin-msg"), "Enter your PIN.", "err"); return; }
+    busy($("pin-go"), true, "Continue");
+    post({ action: "staffLogin" }).then(function (res) {
+      busy($("pin-go"), false, "Continue");
+      if (!res || res.error) { show($("pin-msg"), (res && res.error) || "Something went wrong.", "err"); return; }
+      $("hello").textContent = "Hi " + (res.name || "there");
+      $("step-pin").classList.add("hidden");
+      $("step-card").classList.remove("hidden");
+      $("code").focus();
+    }).catch(function () { busy($("pin-go"), false, "Continue"); show($("pin-msg"), "Network error — please try again.", "err"); });
+  });
+
+  /* Sign out */
+  $("signout").addEventListener("click", function () {
+    pin = ""; $("pin").value = ""; $("code").value = "";
+    $("card-details").classList.add("hidden");
+    show($("card-msg"), ""); show($("pin-msg"), "");
+    $("step-card").classList.add("hidden"); $("step-pin").classList.remove("hidden");
+    $("pin").focus();
+  });
+
+  /* Step 2 — look up a card */
+  function renderCard(res) {
+    $("bal-amt").textContent = money(res.balance);
+    $("d-code").textContent = res.code;
+    var forTxt = res.recipientName || "";
+    if (res.buyerName) forTxt += (forTxt ? " (from " + res.buyerName + ")" : "from " + res.buyerName);
+    $("d-for").textContent = forTxt || "—";
+    var st = String(res.status || "Active");
+    $("d-status").innerHTML = '<span class="status-' + st.toLowerCase() + '">' + st + "</span>";
+    renderHistory(res.history || []);
+    $("card-details").classList.remove("hidden");
+    $("amount").value = "";
+  }
+  function renderHistory(list) {
+    var h = $("history"), ul = $("history-list");
+    if (!list.length) { h.classList.add("hidden"); ul.innerHTML = ""; return; }
+    ul.innerHTML = list.map(function (x) {
+      var meta = [x.channel, x.by].filter(Boolean).join(" · ") + " · " + fmtTime(x.time);
+      return '<li><span><span class="h-amt">-' + money(x.amount) + "</span><br><span class=\"h-meta\">" + meta +
+             "</span></span><span class=\"h-meta\">bal " + money(x.balance) + "</span></li>";
+    }).join("");
+    h.classList.remove("hidden");
   }
 
-  function redeem() {
-    clearMsg();
-    var pin = (pinEl.value || "").trim(), code = (codeEl.value || "").trim();
-    var amount = Number($("amount").value);
-    if (!amount || amount <= 0) { show("Enter an amount to redeem.", "err"); return; }
-    var btn = $("redeem"); btn.disabled = true; btn.textContent = "Redeeming…";
-    post({ action: "redeemGift", pin: pin, code: code, amount: amount })
-      .then(function (res) {
-        btn.disabled = false; btn.textContent = "Redeem amount";
-        if (!res || res.error) { show((res && res.error) || "Something went wrong.", "err"); return; }
-        $("bal-amt").textContent = money(res.balance);
-        show("Redeemed " + money(res.redeemed) + ". Remaining balance " + money(res.balance) + ".", "ok");
-        $("amount").value = "";
-      })
-      .catch(function () { btn.disabled = false; btn.textContent = "Redeem amount"; show("Network error — please try again.", "err"); });
-  }
+  $("lookup-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    show($("card-msg"), ""); $("card-details").classList.add("hidden");
+    var code = ($("code").value || "").trim();
+    if (!code) { show($("card-msg"), "Enter a gift card code.", "err"); return; }
+    busy($("lookup-go"), true, "Check balance");
+    post({ action: "lookupGift", code: code }).then(function (res) {
+      busy($("lookup-go"), false, "Check balance");
+      if (!res || res.error) { show($("card-msg"), (res && res.error) || "Something went wrong.", "err"); return; }
+      renderCard(res); $("amount").focus();
+    }).catch(function () { busy($("lookup-go"), false, "Check balance"); show($("card-msg"), "Network error — please try again.", "err"); });
+  });
 
-  $("lookup").addEventListener("click", lookup);
-  $("redeem").addEventListener("click", redeem);
-  codeEl.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); lookup(); } });
+  /* Step 2 — redeem */
+  $("redeem-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var code = ($("code").value || "").trim(), amount = Number($("amount").value);
+    if (!amount || amount <= 0) { show($("card-msg"), "Enter an amount to redeem.", "err"); return; }
+    busy($("redeem-go"), true, "Redeem amount");
+    post({ action: "redeemGift", code: code, amount: amount }).then(function (res) {
+      busy($("redeem-go"), false, "Redeem amount");
+      if (!res || res.error) { show($("card-msg"), (res && res.error) || "Something went wrong.", "err"); return; }
+      renderCard(res);
+      show($("card-msg"), "Redeemed " + money(res.redeemed) + " — remaining " + money(res.balance) + ".", "ok");
+    }).catch(function () { busy($("redeem-go"), false, "Redeem amount"); show($("card-msg"), "Network error — please try again.", "err"); });
+  });
 </script>
 </body>
 </html>

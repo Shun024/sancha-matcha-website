@@ -59,6 +59,7 @@ function doPost(e) {
       case 'createCheckout': return json_(createCheckout_(req));
       case 'finalizeOrder':  return json_(finalizeOrder_(req));
       case 'placeFreeOrder': return json_(placeFreeOrder_(req));
+      case 'staffLogin':     return json_(staffLogin_(req));
       case 'lookupGift':     return json_(staffGift_(req, false));
       case 'redeemGift':     return json_(staffGift_(req, true));
       case 'notifyMe':       return json_(notifyMe_(req));
@@ -205,6 +206,9 @@ var GIFT_CARDS_TAB = 'Gift Cards';
 var GIFT_CARDS_HEADER = ['Code','Issued','OriginalValue','Balance','Currency','Status',
   'BuyerName','BuyerEmail','RecipientName','RecipientEmail','Message','OrderRef','LastUsed','Notes'];
 var GIFT_MIN = 5, GIFT_MAX = 500;   // allowed purchase amount (GBP); UI offers £15/£25/£50 + custom
+var STAFF_TAB = 'Staff';            // [PIN | Name] — per-staff PINs for the redemption page
+var GIFT_LOG_TAB = 'Gift Card Log'; // one row per redemption, for audit
+var GIFT_LOG_HEADER = ['Timestamp','Code','Redeemed','Balance after','Channel','By','Ref'];
 // How the loyalty "free tin" applies:
 //   'product'        = one specific tin is free (FREE_TIN_PRODUCT); only applies
 //                      when that tin is in the basket.
@@ -265,13 +269,16 @@ function findGiftCard_(code) {
   if (!sh || sh.getLastRow() < 2) return null;
   var vals = sh.getDataRange().getValues();
   var head = vals[0].map(function (h) { return String(h).trim().toLowerCase(); });
-  var iCode = head.indexOf('code'), iBal = head.indexOf('balance'), iStatus = head.indexOf('status');
+  var iCode = head.indexOf('code');
   if (iCode < 0) return null;
+  var iBal = head.indexOf('balance'), iStatus = head.indexOf('status'), iOrig = head.indexOf('originalvalue'),
+      iRName = head.indexOf('recipientname'), iBName = head.indexOf('buyername');
   var key = String(code).trim().toLowerCase();
   for (var r = 1; r < vals.length; r++) {
     if (String(vals[r][iCode] || '').trim().toLowerCase() === key)
       return { code: String(vals[r][iCode]).trim(), balance: vals[r][iBal], status: iStatus > -1 ? vals[r][iStatus] : '',
-               row: r + 1, iBal: iBal, iStatus: iStatus };
+               originalValue: iOrig > -1 ? vals[r][iOrig] : '', recipientName: iRName > -1 ? vals[r][iRName] : '',
+               buyerName: iBName > -1 ? vals[r][iBName] : '', row: r + 1, iBal: iBal, iStatus: iStatus };
   }
   return null;
 }
@@ -308,6 +315,7 @@ function consumeCode_(pending, reference) {
       sh.getRange(g.row, g.iBal + 1).setValue(newBal);
       if (g.iStatus > -1) sh.getRange(g.row, g.iStatus + 1).setValue(newBal <= 0 ? 'Redeemed' : 'Active');
       stampByHeader_(sh, g.row, { orderref: reference, lastused: new Date() });
+      logGiftRedemption_(g.code, round2_(Number(pending.discount) || 0), newBal, 'Online', '', reference);
     } else if (pending.codeType === 'voucher') {
       var v = findVoucher_(pending.code);
       if (!v || v.iStatus < 0) return;
@@ -400,16 +408,23 @@ function giftText_(code, amount, fromName, message) {
 }
 
 /* --- Staff gift-card lookup / in-store redemption -------------------------
- * Powers a private staff page. Protected by a STAFF_PIN Script property — the
- * endpoints stay DISABLED until that's set. lookup shows the balance; redeem
- * draws down a given amount (the staff then charge any remainder on the SumUp
- * machine as normal). */
+ * Powers a private staff page. Each staff member has their own PIN + name (a
+ * 'Staff' tab [PIN | Name]); the audit log records who redeemed. lookup returns
+ * the card + its redemption history; redeem draws down an amount, logs it, and
+ * the staff charge any remainder on the SumUp machine as normal. */
 function staffGift_(req, doRedeem) {
-  if (!staffOk_(req)) return { error: 'Not authorised' };
+  var who = staffName_(req.pin);
+  if (!who) return { error: 'Not authorised' };
   var g = findGiftCard_(String(req.code || '').trim());
   if (!g) return { error: 'Gift card code not found.' };
   var bal = round2_(Number(g.balance) || 0);
-  if (!doRedeem) return { ok: true, code: g.code, balance: bal, status: String(g.status || '') };
+
+  if (!doRedeem) {
+    return { ok: true, staff: who, code: g.code, balance: bal, status: String(g.status || 'Active'),
+             originalValue: round2_(Number(g.originalValue) || 0),
+             recipientName: String(g.recipientName || ''), buyerName: String(g.buyerName || ''),
+             history: giftHistory_(g.code) };
+  }
 
   var amt = round2_(Number(req.amount) || 0);
   if (amt <= 0) return { error: 'Enter an amount to redeem.' };
@@ -418,14 +433,63 @@ function staffGift_(req, doRedeem) {
   var sh = getSS_().getSheetByName(GIFT_CARDS_TAB);
   sh.getRange(g.row, g.iBal + 1).setValue(newBal);
   if (g.iStatus > -1) sh.getRange(g.row, g.iStatus + 1).setValue(newBal <= 0 ? 'Redeemed' : 'Active');
-  stampByHeader_(sh, g.row, { lastused: new Date(), notes: 'in-store -' + gbp_(amt) });
-  return { ok: true, code: g.code, redeemed: amt, balance: newBal };
+  stampByHeader_(sh, g.row, { lastused: new Date() });
+  logGiftRedemption_(g.code, amt, newBal, 'In-store', who, '');
+  return { ok: true, staff: who, code: g.code, redeemed: amt, balance: newBal,
+           status: newBal <= 0 ? 'Redeemed' : 'Active', history: giftHistory_(g.code) };
 }
-// Staff endpoints require a matching STAFF_PIN in Script properties; no PIN set
-// means the feature is off (never silently open).
-function staffOk_(req) {
-  var pin = cfg_('STAFF_PIN');
-  return !!pin && String(req.pin || '') === pin;
+
+// Verify a staff PIN and return their name. A 'Staff' tab [PIN | Name] lets each
+// person have their own PIN (so the page greets them + the log records who). Falls
+// back to a single STAFF_PIN Script property (name 'Staff'). No Staff tab AND no
+// STAFF_PIN = feature disabled (never silently open). Returns name or null.
+function staffName_(pin) {
+  pin = String(pin || '').trim();
+  if (!pin) return null;
+  var sh = getSS_().getSheetByName(STAFF_TAB);
+  if (sh && sh.getLastRow() >= 2) {
+    var vals = sh.getDataRange().getValues();
+    for (var r = 1; r < vals.length; r++) {
+      if (String(vals[r][0]).trim() === pin) return String(vals[r][1] || 'Staff').trim() || 'Staff';
+    }
+    return null;
+  }
+  var single = cfg_('STAFF_PIN');
+  return (single && pin === single) ? 'Staff' : null;
+}
+
+// Step 1 of the staff page: verify the PIN, greet by name.
+function staffLogin_(req) {
+  var who = staffName_(req.pin);
+  return who ? { ok: true, name: who } : { error: 'Incorrect PIN. Please try again.' };
+}
+
+// Append one row per redemption (online or in-store) to the Gift Card Log, for audit.
+function logGiftRedemption_(code, amount, balanceAfter, channel, by, ref) {
+  try {
+    var ss = getSS_(), sh = ss.getSheetByName(GIFT_LOG_TAB);
+    if (!sh) { sh = ss.insertSheet(GIFT_LOG_TAB); sh.appendRow(GIFT_LOG_HEADER); }
+    sh.appendRow([new Date(), code, round2_(amount), round2_(balanceAfter), channel || '', by || '', ref || '']);
+  } catch (err) { console.error('logGiftRedemption_ failed: ' + err); }
+}
+
+// Redemption history for a code (most recent first) from the Gift Card Log.
+function giftHistory_(code) {
+  var sh = getSS_().getSheetByName(GIFT_LOG_TAB);
+  if (!sh || sh.getLastRow() < 2) return [];
+  var vals = sh.getDataRange().getValues();
+  var head = vals[0].map(function (h) { return String(h).trim().toLowerCase(); });
+  var iT = head.indexOf('timestamp'), iC = head.indexOf('code'), iA = head.indexOf('redeemed'),
+      iB = head.indexOf('balance after'), iCh = head.indexOf('channel'), iBy = head.indexOf('by');
+  var key = String(code).trim().toLowerCase(), out = [];
+  for (var r = 1; r < vals.length; r++) {
+    if (String(vals[r][iC] || '').trim().toLowerCase() !== key) continue;
+    var t = vals[r][iT];
+    out.push({ time: t instanceof Date ? t.toISOString() : String(t),
+               amount: round2_(Number(vals[r][iA]) || 0), balance: round2_(Number(vals[r][iB]) || 0),
+               channel: String(vals[r][iCh] || ''), by: iBy > -1 ? String(vals[r][iBy] || '') : '' });
+  }
+  return out.reverse();
 }
 
 /* --- SumUp REST helper ---------------------------------------------------- */
@@ -1141,9 +1205,11 @@ function resetStockSyncCursor() {
 function setupGiftLoyaltyTabs() {
   var ss = getSS_();
   ensureTab_(ss, GIFT_CARDS_TAB, GIFT_CARDS_HEADER);
+  ensureTab_(ss, GIFT_LOG_TAB, GIFT_LOG_HEADER);
+  ensureTab_(ss, STAFF_TAB, ['PIN', 'Name']);
   ensureTab_(ss, LOYALTY_VOUCHERS_TAB, LOYALTY_VOUCHERS_HEADER);
   ensureTab_(ss, 'Loyalty Serials', ['Serial', 'Status']);
-  Logger.log('Ready: ' + GIFT_CARDS_TAB + ', ' + LOYALTY_VOUCHERS_TAB + ', Loyalty Serials.');
+  Logger.log('Ready: ' + [GIFT_CARDS_TAB, GIFT_LOG_TAB, STAFF_TAB, LOYALTY_VOUCHERS_TAB, 'Loyalty Serials'].join(', '));
 }
 function ensureTab_(ss, name, header) {
   var sh = ss.getSheetByName(name);

@@ -43,6 +43,26 @@
     saveCart(c);
   }
   function remove(id) { setQty(id, 0); }
+  // Edit a gift card already in the basket: re-populate the gift form with its
+  // values, remove the old line, and jump to the form so they can re-add it edited.
+  function editGift(id) {
+    var g = find(getCart(), id);
+    if (!g || !g.gift) return;
+    var form = document.getElementById("gift-form");
+    if (!form) return;
+    function set(elId, val) { var e = document.getElementById(elId); if (e) e.value = val || ""; }
+    set("gift-rname", g.recipientName);
+    set("gift-remail", g.recipientEmail);
+    set("gift-msg", g.message);
+    var amt = Number(g.price) || 0;
+    var isPreset = ["15", "25", "50"].indexOf(String(amt)) > -1;
+    var radio = form.querySelector('input[name="gift-amt"][value="' + (isPreset ? amt : "custom") + '"]');
+    if (radio) { radio.checked = true; radio.dispatchEvent(new Event("change", { bubbles: true })); }
+    if (!isPreset) set("gift-custom-amt", amt);
+    remove(id); close();
+    var sec = document.getElementById("giftcards");
+    if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   function count() { return getCart().reduce(function (t, x) { return t + x.qty; }, 0); }
   function total() { return getCart().reduce(function (t, x) { return t + x.price * x.qty; }, 0); }
   function money(n) { return "£" + (Number(n) || 0).toFixed(2); }
@@ -85,7 +105,8 @@
         return '<div class="cart-line gift-line">' +
           '<div class="nm"><b>' + esc(x.name) + ' &middot; ' + money(x.price) + '</b>' +
             (d.length ? '<span class="gift-detail">' + d.join("<br>") + '</span>' : '') +
-            '<button class="cart-rm" data-rm="' + esc(x.id) + '">Remove</button></div>' +
+            '<span class="gift-actions"><button class="cart-edit" data-edit="' + esc(x.id) + '">Edit</button>' +
+            '<button class="cart-rm" data-rm="' + esc(x.id) + '">Remove</button></span></div>' +
           '<div class="lp">' + money(x.price) + '</div></div>';
       }
       return '<div class="cart-line">' +
@@ -474,6 +495,7 @@
     if (t.getAttribute("data-back")) { showStep(t.getAttribute("data-back")); return; }
     var dec = t.getAttribute("data-dec"); if (dec) { var r = find(getCart(), dec); if (r) setQty(dec, r.qty - 1); return; }
     var inc = t.getAttribute("data-inc"); if (inc) { var r2 = find(getCart(), inc); if (r2) setQty(inc, r2.qty + 1); return; }
+    var ed = t.getAttribute("data-edit"); if (ed) { editGift(ed); return; }
     var rm = t.getAttribute("data-rm"); if (rm) { remove(rm); return; }
   });
   document.addEventListener("submit", function (e) { if (e.target && e.target.id === "details-form") submitDetails(e); });

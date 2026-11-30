@@ -99,6 +99,9 @@
   .qty>span{min-width:16px;text-align:center;font-size:14px}
   .cart-line .lp{font-family:'SuperWaffles','Fredoka','Fredoka Fallback',sans-serif;font-size:16px;color:var(--maroon);white-space:nowrap}
   .cart-rm{display:block;background:none;border:0;color:#9a9a90;font-size:12px;cursor:pointer;text-decoration:underline;padding:4px 0 0}
+  .gift-actions{display:flex;gap:14px;margin-top:4px}
+  .cart-edit{background:none;border:0;color:var(--matcha-deep);font-size:12px;cursor:pointer;text-decoration:underline;padding:0}
+  .gift-actions .cart-rm{padding:0}
   .cart-empty{color:#6a6a60;text-align:center;padding:40px 0}
   .cart-subtotal{display:flex;justify-content:space-between;align-items:baseline;padding-top:16px;font-size:15px}
   .cart-subtotal b{font-family:'SuperWaffles','Fredoka','Fredoka Fallback',sans-serif;font-size:22px;color:var(--forest)}
