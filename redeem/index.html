@@ -80,8 +80,8 @@
   .file-list{font-size:13px;color:var(--charcoal);margin:-4px 0 0;display:flex;flex-direction:column;gap:4px}
   .file-list span{display:flex;align-items:center;gap:8px}
   .file-list .bad{color:#9a3024}
-  .file-rm{background:none;border:0;color:#9a9a90;font-size:16px;line-height:1;cursor:pointer;padding:0 2px}
-  .file-rm:hover{color:#9a3024}
+  form.redeem button.file-rm{background:none;border:0;color:#9a9a90;font-size:22px;line-height:1;cursor:pointer;padding:0 6px;margin:0;min-width:auto;border-radius:0;letter-spacing:0;text-transform:none}
+  form.redeem button.file-rm:hover{color:#9a3024;background:none}
   .form-err{font-size:14px;color:#9a3024;margin:-4px 0 0}
   form.redeem button{margin-top:8px;background:var(--matcha-deep);color:var(--cream);border:0;border-radius:40px;padding:15px 20px;font-family:'Bitter',serif;font-size:12px;letter-spacing:.16em;text-transform:uppercase;cursor:pointer;transition:.3s}
   form.redeem button:hover{background:var(--forest)}
@@ -185,6 +185,9 @@
     if(!f.checkValidity()){ f.reportValidity(); return false; }
     var btn=f.querySelector('button[type="submit"]');
     var old=document.querySelector('.form-err'); if(old) old.remove();
+
+    var email=(document.getElementById('r-email').value||'').trim();
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)){ showErr('Please enter a valid email address — that’s where your free-tin code will be sent.'); return false; }
 
     var files = picked;
     if(!files.length){ showErr('Please add a photo of your completed loyalty card.'); return false; }

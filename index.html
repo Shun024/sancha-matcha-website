@@ -200,15 +200,16 @@
         <label><input type="radio" name="gift-amt" value="15"><span>£15</span></label>
         <label><input type="radio" name="gift-amt" value="25" checked><span>£25</span></label>
         <label><input type="radio" name="gift-amt" value="50"><span>£50</span></label>
-        <label class="gift-custom"><input type="radio" name="gift-amt" value="custom"><span>Other £</span>
-          <input type="number" id="gift-custom-amt" min="5" max="500" step="1" placeholder="5–500" aria-label="Custom amount"></label>
+        <label><input type="radio" name="gift-amt" value="custom"><span>Other</span></label>
       </fieldset>
+      <label class="wf-field gift-custom-wrap" id="gift-custom-wrap" hidden><span class="wf-q">Enter amount (£5–500)</span>
+        <input type="number" id="gift-custom-amt" min="5" max="500" step="1" inputmode="numeric" placeholder="e.g. 35"></label>
       <label class="wf-field"><span class="wf-q">Recipient name</span><input id="gift-rname" autocomplete="name" placeholder="Who's it for?"></label>
-      <label class="wf-field"><span class="wf-q">Recipient email</span><input id="gift-remail" type="email" autocomplete="email" placeholder="They'll receive the card here"></label>
+      <label class="wf-field"><span class="wf-q">Recipient email</span><input id="gift-remail" type="email" autocomplete="email" placeholder="They'll receive the card &amp; code here" required></label>
       <label class="wf-field"><span class="wf-q">Message <em>(optional)</em></span><textarea id="gift-msg" rows="2" maxlength="300" placeholder="Add a short note"></textarea></label>
       <div class="cart-err" id="gift-err" hidden></div>
       <button class="btn btn-solid" type="submit">Add gift card to basket</button>
-      <p class="gift-note">Leave the recipient blank to receive the code yourself and pass it on whenever you like.</p>
+      <p class="gift-note">The gift card and its code are emailed to the recipient. Gifting yourself? Just enter your own email.</p>
     </form>
   </div>
 </section>
@@ -225,9 +226,16 @@
 // Gift-card purchase form → adds a gift line to the basket (SANchaCart.addGift).
 (function () {
   var f = document.getElementById("gift-form"); if (!f) return;
-  var customRadio = f.querySelector('input[value="custom"]');
   var customAmt = document.getElementById("gift-custom-amt");
-  if (customAmt) customAmt.addEventListener("focus", function () { if (customRadio) customRadio.checked = true; });
+  var customWrap = document.getElementById("gift-custom-wrap");
+  // Show the amount field only when "Other" is selected, and focus it.
+  f.querySelectorAll('input[name="gift-amt"]').forEach(function (r) {
+    r.addEventListener("change", function () {
+      var custom = f.querySelector('input[name="gift-amt"]:checked').value === "custom";
+      if (customWrap) customWrap.hidden = !custom;
+      if (custom && customAmt) customAmt.focus();
+    });
+  });
   function err(m) { var e = document.getElementById("gift-err"); if (e) { e.hidden = false; e.textContent = m; } }
   f.addEventListener("submit", function (e) {
     e.preventDefault();
@@ -236,7 +244,7 @@
     var amt = sel && sel.value === "custom" ? Number(customAmt && customAmt.value) : Number(sel && sel.value);
     if (!amt || amt < 5 || amt > 500) { err("Please choose an amount between £5 and £500."); return; }
     var remail = (document.getElementById("gift-remail").value || "").trim();
-    if (remail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(remail)) { err("Please enter a valid recipient email, or leave it blank."); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(remail)) { err("Please enter a valid recipient email address."); return; }
     if (!window.SANchaCart) { err("Basket isn't ready — please refresh and try again."); return; }
     window.SANchaCart.addGift(amt,
       (document.getElementById("gift-rname").value || "").trim(),

@@ -78,10 +78,13 @@
     var c = getCart();
     wrap.innerHTML = c.map(function (x) {
       if (x.gift) {
-        var to = x.recipientName || x.recipientEmail;
+        var d = [];
+        if (x.recipientName)  d.push("To: " + esc(x.recipientName));
+        if (x.recipientEmail) d.push(esc(x.recipientEmail));
+        if (x.message)        d.push("&ldquo;" + esc(x.message) + "&rdquo;");
         return '<div class="cart-line gift-line">' +
-          '<div class="nm"><b>' + esc(x.name) + '</b><span>' + money(x.price) +
-            (to ? ' &middot; to ' + esc(to) : '') + '</span>' +
+          '<div class="nm"><b>' + esc(x.name) + ' &middot; ' + money(x.price) + '</b>' +
+            (d.length ? '<span class="gift-detail">' + d.join("<br>") + '</span>' : '') +
             '<button class="cart-rm" data-rm="' + esc(x.id) + '">Remove</button></div>' +
           '<div class="lp">' + money(x.price) + '</div></div>';
       }
