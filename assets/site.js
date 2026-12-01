@@ -5,6 +5,17 @@
 (function () {
   "use strict";
 
+  // Root-relative links/assets below are written as "/…" so they work on the live
+  // custom domain (site root). On a GitHub project-pages PREVIEW the site lives at
+  // a subpath (e.g. /sancha-preview/…), where a bare "/…" would 404. BASE is that
+  // subpath on *.github.io and empty "" on the real domain, so the same markup
+  // renders correctly in both places. withBase() prefixes every root-relative
+  // href/src/srcset (leaving absolute https:// and protocol-relative // links alone).
+  var BASE = /\.github\.io$/.test(location.hostname) ? "/" + location.pathname.split("/")[1] : "";
+  function withBase(html) {
+    return BASE ? html.replace(/(href|src|srcset)="\/(?!\/)/g, '$1="' + BASE + "/") : html;
+  }
+
   var NAV_LINKS = [
     { label: "Why Matcha", href: "/why-matcha/" },
     { label: "Our Story",  href: "/our-story/" },
@@ -16,6 +27,7 @@
   // Mark the nav link for the current page as active.
   function isActive(href) {
     var path = location.pathname.replace(/index\.html$/, "");
+    if (BASE && path.indexOf(BASE) === 0) path = path.slice(BASE.length) || "/";   // strip preview subpath
     if (path === "/" || path === "") return href === "/#tins";   // homepage
     return href.indexOf(path) === 0;
   }
@@ -117,14 +129,14 @@
 
   // Inject chrome. Nav goes first in <body>, footer + cart at the end.
   var navMount = document.getElementById("site-nav");
-  if (navMount) navMount.outerHTML = navHtml();
-  else document.body.insertAdjacentHTML("afterbegin", navHtml());
+  if (navMount) navMount.outerHTML = withBase(navHtml());
+  else document.body.insertAdjacentHTML("afterbegin", withBase(navHtml()));
 
   var footMount = document.getElementById("site-footer");
-  if (footMount) footMount.outerHTML = footerHtml();
-  else document.body.insertAdjacentHTML("beforeend", footerHtml());
+  if (footMount) footMount.outerHTML = withBase(footerHtml());
+  else document.body.insertAdjacentHTML("beforeend", withBase(footerHtml()));
 
-  document.body.insertAdjacentHTML("beforeend", cartHtml());
+  document.body.insertAdjacentHTML("beforeend", withBase(cartHtml()));
 
   // Mobile nav toggle (keyboard-accessible; closes on link click or Esc).
   (function () {
