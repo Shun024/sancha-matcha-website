@@ -96,7 +96,7 @@
   function showStep(name) {
     var steps = document.querySelectorAll("#cart-drawer .cart-step");
     for (var i = 0; i < steps.length; i++) steps[i].hidden = steps[i].getAttribute("data-step") !== name;
-    var titles = { basket: "Your basket", details: "Delivery details", payment: "Review your order", processing: "Processing", done: "Order confirmed" };
+    var titles = { basket: "Your basket", details: cartHasPhysical() ? "Delivery details" : "Your details", payment: "Review your order", processing: "Processing", done: "Order confirmed" };
     var t = el("cart-title"); if (t) t.textContent = titles[name] || "Your basket";
   }
 
@@ -151,12 +151,16 @@
   // overwrites it the moment createCheckout responds). Mirrors the backend rule.
   var SHIP_FLAT = 3.75, SHIP_FREE_OVER = 50, SHIP_LABEL = "Royal Mail Tracked 48 · 2–3 days";
   function estShipping(sub) { return sub >= SHIP_FREE_OVER ? 0 : SHIP_FLAT; }
+  // A cart is "physical" if it has any non-gift line. Gift-card-only orders are
+  // digital (emailed) — no address, no shipping, no delivery wording anywhere.
+  function cartHasPhysical() { return getCart().some(function (x) { return !x.gift; }); }
 
   // Free-shipping progress bar shown in the basket: how much more to spend to unlock
   // free UK delivery, with a filled track. Updates on every cart change.
   function renderShipBar() {
     var bar = el("ship-bar"); if (!bar) return;
     if (!getCart().length) { bar.hidden = true; return; }
+    if (!cartHasPhysical()) { bar.hidden = true; return; }   // gift-only: nothing ships
     bar.hidden = false;
     var sub = total(), remaining = SHIP_FREE_OVER - sub;
     var pct = Math.max(0, Math.min(100, Math.round(sub / SHIP_FREE_OVER * 100)));
@@ -172,9 +176,10 @@
   // response when available (authoritative figures), else null (provisional estimate).
   function renderReview(res) {
     var c = _lastCustomer || {};
+    var physical = cartHasPhysical();
     var hasServer = res && res.subtotal != null;
     var sub   = hasServer ? res.subtotal : total();
-    var shipN = hasServer ? (res.shipping || 0) : estShipping(sub);
+    var shipN = hasServer ? (res.shipping || 0) : (physical ? estShipping(sub) : 0);
     var tot   = hasServer ? res.amount : (sub + shipN);
     var shipTxt = shipN ? money(shipN) : "Free";
     var change = '<button type="button" class="rev-change" data-back="details">Change</button>';
@@ -184,12 +189,15 @@
         '<div class="rev-sec"><div class="rev-top"><span class="rev-k">Contact</span>' + change + '</div>' +
           '<div class="rev-v">' + esc(c.email || "") + '</div></div>' +
         '<div class="rev-sec"><span class="rev-k">Your order</span>' + paySummaryItems() + '</div>' +
-        '<div class="rev-sec"><div class="rev-top"><span class="rev-k">Ship to</span>' + change + '</div>' +
-          '<div class="rev-v">' + shipTo + '</div>' +
-          '<div class="rev-ship"><span>' + SHIP_LABEL + '</span><b>' + shipTxt + '</b></div></div>' +
+        (physical
+          ? '<div class="rev-sec"><div class="rev-top"><span class="rev-k">Ship to</span>' + change + '</div>' +
+              '<div class="rev-v">' + shipTo + '</div>' +
+              '<div class="rev-ship"><span>' + SHIP_LABEL + '</span><b>' + shipTxt + '</b></div></div>'
+          : '<div class="rev-sec"><span class="rev-k">Delivery</span>' +
+              '<div class="rev-v">By email — your gift card code is sent to the recipient.</div></div>') +
         '<div class="rev-totals">' +
           '<div class="rev-line"><span>Subtotal</span><span>' + money(sub) + '</span></div>' +
-          '<div class="rev-line"><span>Shipping</span><span>' + shipTxt + '</span></div>' +
+          (physical ? '<div class="rev-line"><span>Shipping</span><span>' + shipTxt + '</span></div>' : '') +
           ((res && res.discount) ? '<div class="rev-line"><span>' + esc(res.discountLabel || "Discount") +
             '</span><span>&minus;' + money(res.discount) + '</span></div>' : '') +
           '<div class="rev-line rev-grand"><span>Total</span><b>' + money(tot) + '</b></div></div>' +
@@ -199,7 +207,20 @@
   }
 
   /* ---- checkout flow ------------------------------------------------------ */
-  function startDetails() { if (getCart().length) showStep("details"); }
+  function startDetails() { if (getCart().length) { syncDetailsFields(); showStep("details"); } }
+
+  // Gift-card-only orders don't ship, so hide + un-require the address + postcode
+  // fields (required on a hidden field would also break native form validation).
+  function syncDetailsFields() {
+    var physical = cartHasPhysical();
+    ["address", "postcode"].forEach(function (nm) {
+      var inp = document.querySelector('#details-form [name="' + nm + '"]');
+      if (!inp) return;
+      var field = inp.closest(".wf-field") || inp.parentNode;
+      field.hidden = !physical;
+      inp.required = physical;
+    });
+  }
 
   function submitDetails(e) {
     e.preventDefault();
@@ -237,11 +258,13 @@
     if (c.phone.replace(/[^\d]/g, "").length < 10) {
       detailsErr("Please enter a valid contact number — the courier may need it for delivery.", "phone"); return false;
     }
-    if (!UK_POSTCODE_RE.test(c.postcode)) {
-      detailsErr("Please enter a valid UK postcode (e.g. SW1A 1AA).", "postcode"); return false;
-    }
-    if (c.address.replace(/\s/g, "").length < 6) {
-      detailsErr("Please enter your full delivery address.", "address"); return false;
+    if (cartHasPhysical()) {   // address only matters when something ships
+      if (!UK_POSTCODE_RE.test(c.postcode)) {
+        detailsErr("Please enter a valid UK postcode (e.g. SW1A 1AA).", "postcode"); return false;
+      }
+      if (c.address.replace(/\s/g, "").length < 6) {
+        detailsErr("Please enter your full delivery address.", "address"); return false;
+      }
     }
     // Soft nudge for a likely mistyped email domain (e.g. gmial.com → gmail.com).
     var sug = suggestEmail(c.email);
