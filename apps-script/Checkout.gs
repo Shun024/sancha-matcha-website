@@ -501,23 +501,31 @@ function staffIssue_(req) {
   if (!sh) { sh = ss.insertSheet(GIFT_CARDS_TAB); sh.appendRow(GIFT_CARDS_HEADER); }
   var recipName  = String(req.recipientName  || '').trim();
   var recipEmail = String(req.recipientEmail || '').trim();
+  var recipPhone = String(req.recipientPhone || '').trim();
+  var method     = String(req.deliveryMethod || 'email').trim().toLowerCase();  // email | sms | both
   var message    = String(req.message || '').trim();
   var note       = String(req.note || '').trim();
   var code = 'SANCHA-GIFT-' + randToken_(4) + '-' + randToken_(4);
   // GIFT_CARDS_HEADER: Code,Issued,OriginalValue,Balance,Currency,Status,BuyerName,
   // BuyerEmail,RecipientName,RecipientEmail,Message,OrderRef,LastUsed,Notes
+  // Phone + chosen delivery method are recorded in Notes (no schema change).
+  var notes = 'Issued in store by ' + who + ' · send: ' + method + (recipPhone ? ' · ' + recipPhone : '');
   sh.appendRow([code, new Date(), amt, amt, CURRENCY, 'Active',
     '', '', recipName, recipEmail, message,
-    'In-store' + (note ? ' ' + note : ''), '', 'Issued in store by ' + who]);
+    'In-store' + (note ? ' ' + note : ''), '', notes]);
 
+  // Email only when the chosen method includes email. SMS is handled by staff
+  // texting the code from the shop phone (no SMS gateway), so there's nothing to
+  // send here — the staff page surfaces a one-tap pre-filled text.
   var emailed = false;
-  if (recipEmail) {
+  if ((method === 'email' || method === 'both') && recipEmail) {
     try {
       sendGiftCard_(code, { price: amt, recipientName: recipName, recipientEmail: recipEmail, buyerMessage: message }, {});
       emailed = true;
     } catch (mailErr) { console.error('in-store gift card email failed for ' + code + ': ' + mailErr); }
   }
-  return { ok: true, staff: who, code: code, amount: amt, emailed: emailed, recipientEmail: recipEmail };
+  return { ok: true, staff: who, code: code, amount: amt, method: method,
+           emailed: emailed, recipientEmail: recipEmail, recipientPhone: recipPhone };
 }
 
 // Verify a staff PIN and return their name. A 'Staff' tab [PIN | Name] lets each
