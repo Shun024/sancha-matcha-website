@@ -443,7 +443,7 @@ function staffGift_(req, doRedeem) {
   sh.getRange(g.row, g.iBal + 1).setValue(newBal);
   if (g.iStatus > -1) sh.getRange(g.row, g.iStatus + 1).setValue(newBal <= 0 ? 'Redeemed' : 'Active');
   stampByHeader_(sh, g.row, { lastused: new Date() });
-  logGiftRedemption_(g.code, amt, newBal, 'In-store', who, '');
+  logGiftRedemption_(g.code, amt, newBal, 'In-store', who, String(req.note || '').trim());
   return { ok: true, staff: who, code: g.code, redeemed: amt, balance: newBal,
            status: newBal <= 0 ? 'Redeemed' : 'Active', history: giftHistory_(g.code) };
 }
