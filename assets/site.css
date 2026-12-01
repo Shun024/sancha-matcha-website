@@ -2,9 +2,9 @@
   /* Brand fonts, self-hosted. font-display:optional = use the real font if it's
      ready at first paint (preloaded, so usually yes), otherwise the metric-matched
      fallback for that load with NO later swap — keeps CLS at ~0. */
-  @font-face{font-family:'SuperWaffles';font-style:normal;font-weight:400 700;font-display:swap;src:url(/assets/fonts/superwaffles.woff2) format('woff2')}
-  @font-face{font-family:'Fredoka';font-style:normal;font-weight:400 700;font-display:optional;src:url(/assets/fonts/fredoka-latin.woff2) format('woff2')}
-  @font-face{font-family:'Bitter';font-style:normal;font-weight:400 700;font-display:optional;src:url(/assets/fonts/bitter-latin.woff2) format('woff2')}
+  @font-face{font-family:'SuperWaffles';font-style:normal;font-weight:400 700;font-display:swap;src:url(fonts/superwaffles.woff2) format('woff2')}
+  @font-face{font-family:'Fredoka';font-style:normal;font-weight:400 700;font-display:optional;src:url(fonts/fredoka-latin.woff2) format('woff2')}
+  @font-face{font-family:'Bitter';font-style:normal;font-weight:400 700;font-display:optional;src:url(fonts/bitter-latin.woff2) format('woff2')}
   /* Size-adjusted fallback fonts — match metrics so text doesn't reflow
      when the web fonts swap in (keeps CLS ~0 with non-blocking font loading) */
   @font-face{
