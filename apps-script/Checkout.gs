@@ -58,8 +58,8 @@ function json_(obj)  { return ContentService.createTextOutput(JSON.stringify(obj
 function doGet() {
   return ContentService.createTextOutput(
     'SANcha checkout backend v3 — actions: createCheckout, finalizeOrder, placeFreeOrder, ' +
-    'staffLogin, lookupGift, redeemGift (gift cards + in-store free-tin vouchers), notifyMe. ' +
-    'If you can read this, the latest code is deployed.');
+    'staffLogin, lookupGift, redeemGift (gift cards + in-store free-tin vouchers), issueGift ' +
+    '(sell a gift card at the till), notifyMe. If you can read this, the latest code is deployed.');
 }
 
 function doPost(e) {
@@ -72,6 +72,7 @@ function doPost(e) {
       case 'staffLogin':     return json_(staffLogin_(req));
       case 'lookupGift':     return json_(staffGift_(req, false));
       case 'redeemGift':     return json_(staffGift_(req, true));
+      case 'issueGift':      return json_(staffIssue_(req));
       case 'notifyMe':       return json_(notifyMe_(req));
       default:               return json_({ error: 'unknown action' });
     }
@@ -479,6 +480,42 @@ function staffVoucher_(v, who, doRedeem, req) {
   logGiftRedemption_(v.code, 0, 0, 'In-store', who, String(req.note || '').trim());
   return { ok: true, kind: 'voucher', staff: who, code: v.code, status: 'Redeemed',
            used: true, freeTin: FREE_TIN_PRODUCT, history: giftHistory_(v.code) };
+}
+
+// Sell a gift card at the till: mint a new code (paid on the SumUp machine
+// separately) and email it to the recipient if an address was given. Staff can
+// also read/copy the code off the page to text it. Mirrors an online purchase's
+// minting (issueGiftCardsFor_) but without a website order. Amount validated
+// server-side against GIFT_MIN/GIFT_MAX. Gift cards aren't a Tins/Shop product,
+// so the SumUp sale is ignored by stock sync — no stock impact.
+function staffIssue_(req) {
+  var who = staffName_(req.pin);
+  if (!who) return { error: 'Not authorised' };
+  var amt = round2_(Number(req.amount) || 0);
+  if (amt < GIFT_MIN || amt > GIFT_MAX)
+    return { error: 'Amount must be between ' + gbp_(GIFT_MIN) + ' and ' + gbp_(GIFT_MAX) + '.' };
+
+  var ss = getSS_(), sh = ss.getSheetByName(GIFT_CARDS_TAB);
+  if (!sh) { sh = ss.insertSheet(GIFT_CARDS_TAB); sh.appendRow(GIFT_CARDS_HEADER); }
+  var recipName  = String(req.recipientName  || '').trim();
+  var recipEmail = String(req.recipientEmail || '').trim();
+  var message    = String(req.message || '').trim();
+  var note       = String(req.note || '').trim();
+  var code = 'SANCHA-GIFT-' + randToken_(4) + '-' + randToken_(4);
+  // GIFT_CARDS_HEADER: Code,Issued,OriginalValue,Balance,Currency,Status,BuyerName,
+  // BuyerEmail,RecipientName,RecipientEmail,Message,OrderRef,LastUsed,Notes
+  sh.appendRow([code, new Date(), amt, amt, CURRENCY, 'Active',
+    '', '', recipName, recipEmail, message,
+    'In-store' + (note ? ' ' + note : ''), '', 'Issued in store by ' + who]);
+
+  var emailed = false;
+  if (recipEmail) {
+    try {
+      sendGiftCard_(code, { price: amt, recipientName: recipName, recipientEmail: recipEmail, buyerMessage: message }, {});
+      emailed = true;
+    } catch (mailErr) { console.error('in-store gift card email failed for ' + code + ': ' + mailErr); }
+  }
+  return { ok: true, staff: who, code: code, amount: amt, emailed: emailed, recipientEmail: recipEmail };
 }
 
 // Verify a staff PIN and return their name. A 'Staff' tab [PIN | Name] lets each

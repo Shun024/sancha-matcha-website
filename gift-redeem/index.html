@@ -30,6 +30,10 @@
   .msg.ok{color:var(--matcha-deep)}
   .opt{text-transform:none;letter-spacing:0;color:#9a9a90;font-weight:400}
   .hidden{display:none}
+  .tabs{display:flex;gap:8px;margin:6px 0 16px}
+  .tabs .tab{flex:1;margin-top:0;background:#fff;color:var(--matcha-deep);border:1.5px solid var(--line);font-size:12px;letter-spacing:.08em;padding:12px 8px;min-height:auto}
+  .tabs .tab[aria-selected="true"]{background:var(--matcha-deep);color:var(--cream);border-color:var(--matcha-deep)}
+  .issued-code{background:var(--matcha-deep);color:var(--cream);padding:22px 16px;text-align:center;font-size:23px;letter-spacing:.06em;font-weight:700;word-break:break-all}
   .hello{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:4px}
   .hello .signout{flex:none;font-size:13px;color:var(--matcha-deep);background:none;border:0;padding:4px;margin:0;width:auto;min-height:auto;text-transform:none;letter-spacing:0;cursor:pointer;text-decoration:underline}
   .card-box{margin-top:22px;border:1px solid var(--line);border-radius:16px;overflow:hidden}
@@ -73,6 +77,14 @@
         <h1 id="hello">Hi there</h1>
         <button type="button" class="signout" id="signout">Sign out</button>
       </div>
+
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" id="tab-redeem" role="tab" aria-selected="true">Redeem a code</button>
+        <button type="button" class="tab" id="tab-issue" role="tab" aria-selected="false">Issue a gift card</button>
+      </div>
+
+      <!-- Redeem panel -->
+      <div id="panel-redeem" role="tabpanel">
       <p class="sub" style="margin-bottom:8px">Look up a gift card or free-tin code</p>
 
       <form id="lookup-form" novalidate>
@@ -102,9 +114,41 @@
           <ul id="history-list"></ul>
         </div>
       </div>
+      </div><!-- /panel-redeem -->
+
+      <!-- Issue panel -->
+      <div id="panel-issue" role="tabpanel" class="hidden">
+      <p class="sub" style="margin-bottom:8px">New gift card — take payment on SumUp</p>
+      <form id="issue-form" novalidate>
+        <label for="i-amount">Amount (£)</label>
+        <input id="i-amount" type="number" min="5" max="500" step="0.01" inputmode="decimal" placeholder="25.00">
+        <label for="i-email">Recipient email <span class="opt">optional — we’ll email the code</span></label>
+        <input id="i-email" type="email" autocomplete="off" placeholder="name@example.com">
+        <label for="i-name">Recipient name <span class="opt">optional</span></label>
+        <input id="i-name" type="text" autocomplete="off" placeholder="Who it’s for">
+        <label for="i-msg">Message <span class="opt">optional</span></label>
+        <input id="i-msg" type="text" autocomplete="off" placeholder="A short gift message">
+        <label for="i-note">Note / receipt no. <span class="opt">optional</span></label>
+        <input id="i-note" type="text" autocomplete="off" placeholder="e.g. SumUp receipt #">
+        <button id="issue-go" type="submit">Create gift card</button>
+      </form>
+      <p class="msg" id="issue-msg" role="alert" aria-live="assertive"></p>
+
+      <div id="issue-result" class="card-box hidden">
+        <div class="issued-code" id="i-code" role="status" aria-live="polite"></div>
+        <dl class="meta">
+          <dt>Value</dt><dd id="i-val"></dd>
+          <dt>Code sent</dt><dd id="i-emailed"></dd>
+        </dl>
+        <div class="redeem-row">
+          <button type="button" class="ghost" id="i-copy">Copy code</button>
+          <button type="button" id="i-another">Issue another</button>
+        </div>
+      </div>
+      </div><!-- /panel-issue -->
     </section>
 
-    <p class="foot">Gift cards: redeems from the balance — charge any remainder on the SumUp machine. Free-tin codes: single-use — ring the tin up on SumUp as a £0 sale as usual.</p>
+    <p class="foot">Redeem: gift cards draw down a balance (charge any remainder on SumUp); free-tin codes are single-use (ring the tin up as a £0 sale). Issue: take the payment on SumUp, then hand over or text the code shown.</p>
   </main>
 
 <script>
@@ -147,10 +191,22 @@
   $("signout").addEventListener("click", function () {
     pin = ""; $("pin").value = ""; $("code").value = "";
     $("card-details").classList.add("hidden");
-    show($("card-msg"), ""); show($("pin-msg"), "");
+    resetIssue(); selectTab("redeem");
+    show($("card-msg"), ""); show($("pin-msg"), ""); show($("issue-msg"), "");
     $("step-card").classList.add("hidden"); $("step-pin").classList.remove("hidden");
     $("pin").focus();
   });
+
+  /* Tabs: redeem / issue */
+  function selectTab(which) {
+    var redeem = which === "redeem";
+    $("tab-redeem").setAttribute("aria-selected", redeem ? "true" : "false");
+    $("tab-issue").setAttribute("aria-selected", redeem ? "false" : "true");
+    $("panel-redeem").classList.toggle("hidden", !redeem);
+    $("panel-issue").classList.toggle("hidden", redeem);
+  }
+  $("tab-redeem").addEventListener("click", function () { selectTab("redeem"); $("code").focus(); });
+  $("tab-issue").addEventListener("click", function () { selectTab("issue"); $("i-amount").focus(); });
 
   /* Step 2 — look up a card */
   function renderCard(res) {
@@ -237,6 +293,43 @@
         ? "Free tin redeemed — hand over one " + (res.freeTin || "tin") + "."
         : "Redeemed " + money(res.redeemed) + " — remaining " + money(res.balance) + ".", "ok");
     }).catch(function () { busy($("redeem-go"), false, label); show($("card-msg"), "Network error — please try again.", "err"); });
+  });
+
+  /* Issue — sell a new gift card at the till */
+  function resetIssue() {
+    ["i-amount", "i-email", "i-name", "i-msg", "i-note"].forEach(function (id) { $(id).value = ""; });
+    $("issue-result").classList.add("hidden");
+  }
+  $("issue-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    show($("issue-msg"), ""); $("issue-result").classList.add("hidden");
+    var amount = Number($("i-amount").value);
+    if (!amount || amount < 5 || amount > 500) { show($("issue-msg"), "Enter an amount between £5 and £500.", "err"); return; }
+    var email = ($("i-email").value || "").trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { show($("issue-msg"), "That email doesn’t look right.", "err"); return; }
+    busy($("issue-go"), true, "Create gift card");
+    post({ action: "issueGift", amount: amount, recipientEmail: email,
+           recipientName: ($("i-name").value || "").trim(), message: ($("i-msg").value || "").trim(),
+           note: ($("i-note").value || "").trim() }).then(function (res) {
+      busy($("issue-go"), false, "Create gift card");
+      if (!res || res.error) { show($("issue-msg"), (res && res.error) || "Something went wrong.", "err"); return; }
+      $("i-code").textContent = res.code;
+      $("i-val").textContent = money(res.amount);
+      $("i-emailed").textContent = res.emailed ? ("Emailed to " + (res.recipientEmail || "recipient"))
+        : "Not emailed — read or text the code to the customer";
+      $("issue-result").classList.remove("hidden");
+      show($("issue-msg"), "Gift card created — take " + money(res.amount) + " on SumUp.", "ok");
+    }).catch(function () { busy($("issue-go"), false, "Create gift card"); show($("issue-msg"), "Network error — please try again.", "err"); });
+  });
+  $("i-copy").addEventListener("click", function () {
+    var code = $("i-code").textContent || "";
+    if (navigator.clipboard && code) {
+      navigator.clipboard.writeText(code).then(function () { $("i-copy").textContent = "Copied ✓"; })
+        .catch(function () { $("i-copy").textContent = "Copy failed"; });
+    }
+  });
+  $("i-another").addEventListener("click", function () {
+    resetIssue(); show($("issue-msg"), ""); $("i-copy").textContent = "Copy code"; $("i-amount").focus();
   });
 </script>
 </body>
