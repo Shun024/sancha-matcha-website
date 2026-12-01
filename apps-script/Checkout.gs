@@ -53,12 +53,13 @@ function getSS_()    { var id = cfg_('SHEET_ID'); return id ? SpreadsheetApp.ope
 function json_(obj)  { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
 
 // Version marker — open the web app's /exec URL in a browser to confirm THIS code
-// is the DEPLOYED version. If you see this text (with "v2" + staffLogin), the
-// latest code is live. If not, redeploy: Deploy ▸ Manage deployments ▸ New version.
+// is the DEPLOYED version. If you see this text (with "v3" + in-store free tin),
+// the latest code is live. If not, redeploy: Deploy ▸ Manage deployments ▸ New version.
 function doGet() {
   return ContentService.createTextOutput(
-    'SANcha checkout backend v2 — actions: createCheckout, finalizeOrder, placeFreeOrder, ' +
-    'staffLogin, lookupGift, redeemGift, notifyMe. If you can read this, the latest code is deployed.');
+    'SANcha checkout backend v3 — actions: createCheckout, finalizeOrder, placeFreeOrder, ' +
+    'staffLogin, lookupGift, redeemGift (gift cards + in-store free-tin vouchers), notifyMe. ' +
+    'If you can read this, the latest code is deployed.');
 }
 
 function doPost(e) {
@@ -416,36 +417,68 @@ function giftText_(code, amount, fromName, message) {
     '\nEnter it at checkout to spend it, online or in store. It can be used across several orders until the balance runs out.\n\n' + SITE_URL;
 }
 
-/* --- Staff gift-card lookup / in-store redemption -------------------------
+/* --- Staff lookup / in-store redemption (gift cards + loyalty free tins) ---
  * Powers a private staff page. Each staff member has their own PIN + name (a
- * 'Staff' tab [PIN | Name]); the audit log records who redeemed. lookup returns
- * the card + its redemption history; redeem draws down an amount, logs it, and
- * the staff charge any remainder on the SumUp machine as normal. */
+ * 'Staff' tab [PIN | Name]); the audit log records who redeemed. One code field
+ * accepts either a gift card (SANCHA-GIFT-…, draws down a balance) or a loyalty
+ * free-tin voucher (SANCHA-TIN-…, single-use, no balance). lookup returns the
+ * card/voucher + its redemption history; redeem logs it, and staff charge any
+ * remainder (gift) or ring the free tin up as a £0 sale (voucher) on SumUp. */
 function staffGift_(req, doRedeem) {
   var who = staffName_(req.pin);
   if (!who) return { error: 'Not authorised' };
-  var g = findGiftCard_(String(req.code || '').trim());
-  if (!g) return { error: 'Gift card code not found.' };
-  var bal = round2_(Number(g.balance) || 0);
+  var code = String(req.code || '').trim();
 
-  if (!doRedeem) {
-    return { ok: true, staff: who, code: g.code, balance: bal, status: String(g.status || 'Active'),
-             originalValue: round2_(Number(g.originalValue) || 0),
-             recipientName: String(g.recipientName || ''), buyerName: String(g.buyerName || ''),
-             history: giftHistory_(g.code) };
+  // Gift card (SANCHA-GIFT-…) — draws down a balance.
+  var g = findGiftCard_(code);
+  if (g) {
+    var bal = round2_(Number(g.balance) || 0);
+    if (!doRedeem) {
+      return { ok: true, kind: 'gift', staff: who, code: g.code, balance: bal, status: String(g.status || 'Active'),
+               originalValue: round2_(Number(g.originalValue) || 0),
+               recipientName: String(g.recipientName || ''), buyerName: String(g.buyerName || ''),
+               history: giftHistory_(g.code) };
+    }
+    var amt = round2_(Number(req.amount) || 0);
+    if (amt <= 0) return { error: 'Enter an amount to redeem.' };
+    if (amt > bal) return { error: 'Amount exceeds the ' + gbp_(bal) + ' balance.' };
+    var newBal = round2_(bal - amt);
+    var sh = getSS_().getSheetByName(GIFT_CARDS_TAB);
+    sh.getRange(g.row, g.iBal + 1).setValue(newBal);
+    if (g.iStatus > -1) sh.getRange(g.row, g.iStatus + 1).setValue(newBal <= 0 ? 'Redeemed' : 'Active');
+    stampByHeader_(sh, g.row, { lastused: new Date() });
+    logGiftRedemption_(g.code, amt, newBal, 'In-store', who, String(req.note || '').trim());
+    return { ok: true, kind: 'gift', staff: who, code: g.code, redeemed: amt, balance: newBal,
+             status: newBal <= 0 ? 'Redeemed' : 'Active', history: giftHistory_(g.code) };
   }
 
-  var amt = round2_(Number(req.amount) || 0);
-  if (amt <= 0) return { error: 'Enter an amount to redeem.' };
-  if (amt > bal) return { error: 'Amount exceeds the ' + gbp_(bal) + ' balance.' };
-  var newBal = round2_(bal - amt);
-  var sh = getSS_().getSheetByName(GIFT_CARDS_TAB);
-  sh.getRange(g.row, g.iBal + 1).setValue(newBal);
-  if (g.iStatus > -1) sh.getRange(g.row, g.iStatus + 1).setValue(newBal <= 0 ? 'Redeemed' : 'Active');
-  stampByHeader_(sh, g.row, { lastused: new Date() });
-  logGiftRedemption_(g.code, amt, newBal, 'In-store', who, String(req.note || '').trim());
-  return { ok: true, staff: who, code: g.code, redeemed: amt, balance: newBal,
-           status: newBal <= 0 ? 'Redeemed' : 'Active', history: giftHistory_(g.code) };
+  // Loyalty free-tin voucher (SANCHA-TIN-…) — one free tin, single use, no balance.
+  var v = findVoucher_(code);
+  if (v) return staffVoucher_(v, who, doRedeem, req);
+
+  return { error: 'Code not found — check it’s a gift card or free-tin code.' };
+}
+
+// In-store redemption of a loyalty free-tin voucher. There is no balance: the code
+// is either Unused (redeemable) or already used. Redeeming just marks it Redeemed +
+// logs it for audit — staff ring the free tin up on SumUp as a £0 sale, so stock
+// is handled by the normal in-store stock sync (not decremented here, to avoid a
+// double count). The same code can also be used online; the shared Status column
+// enforces single use across both channels.
+function staffVoucher_(v, who, doRedeem, req) {
+  var status = String(v.status || 'Unused').trim();
+  var used = status.toLowerCase() !== 'unused';
+  if (!doRedeem) {
+    return { ok: true, kind: 'voucher', staff: who, code: v.code, status: status || 'Unused',
+             used: used, freeTin: FREE_TIN_PRODUCT, history: giftHistory_(v.code) };
+  }
+  if (used) return { error: 'This free-tin code has already been used.' };
+  var vsh = getSS_().getSheetByName(LOYALTY_VOUCHERS_TAB);
+  if (v.iStatus > -1) vsh.getRange(v.row, v.iStatus + 1).setValue('Redeemed');
+  stampByHeader_(vsh, v.row, { redeemed: new Date(), orderref: 'In-store' });
+  logGiftRedemption_(v.code, 0, 0, 'In-store', who, String(req.note || '').trim());
+  return { ok: true, kind: 'voucher', staff: who, code: v.code, status: 'Redeemed',
+           used: true, freeTin: FREE_TIN_PRODUCT, history: giftHistory_(v.code) };
 }
 
 // Verify a staff PIN and return their name. A 'Staff' tab [PIN | Name] lets each

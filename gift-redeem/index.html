@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Gift card redemption — SANcha (staff)</title>
+<title>Gift card &amp; free-tin redemption — SANcha (staff)</title>
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#293D30">
 <link rel="icon" type="image/png" href="../assets/favicon.png">
@@ -35,12 +35,13 @@
   .card-box{margin-top:22px;border:1px solid var(--line);border-radius:16px;overflow:hidden}
   .card-box .bal{background:var(--matcha-deep);color:var(--cream);padding:22px;text-align:center}
   .card-box .bal .amt{font-family:'SuperWaffles',sans-serif;font-size:40px;line-height:1;display:block}
+  .card-box .bal .amt.amt-sm{font-size:30px}
   .card-box .bal .lbl{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--stone);margin-top:6px;display:block}
   .meta{padding:16px 20px;display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:15px}
   .meta dt{color:#8a8a80;font-size:12px;letter-spacing:.06em;text-transform:uppercase;align-self:center}
   .meta dd{color:var(--charcoal);word-break:break-word}
-  .meta .status-active{color:var(--matcha-deep);font-weight:600}
-  .meta .status-redeemed{color:var(--maroon);font-weight:600}
+  .meta .status-active,.meta .status-unused{color:var(--matcha-deep);font-weight:600}
+  .meta .status-redeemed,.meta .status-used{color:var(--maroon);font-weight:600}
   .redeem-row{padding:4px 20px 20px}
   .history{border-top:1px solid var(--line);padding:16px 20px}
   .history h2{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#8a8a80;margin-bottom:10px;font-weight:600}
@@ -54,8 +55,8 @@
 </head>
 <body>
   <main class="card" aria-labelledby="title">
-    <h1 id="title">Gift card redemption</h1>
-    <p class="sub">Staff only</p>
+    <h1 id="title">Redemption</h1>
+    <p class="sub">Gift cards &amp; free tins · staff only</p>
 
     <!-- Step 1: PIN sign-in -->
     <form id="step-pin" novalidate>
@@ -72,25 +73,25 @@
         <h1 id="hello">Hi there</h1>
         <button type="button" class="signout" id="signout">Sign out</button>
       </div>
-      <p class="sub" style="margin-bottom:8px">Look up a gift card</p>
+      <p class="sub" style="margin-bottom:8px">Look up a gift card or free-tin code</p>
 
       <form id="lookup-form" novalidate>
-        <label for="code">Gift card code</label>
+        <label for="code">Gift card or free-tin code</label>
         <input id="code" name="code" type="text" autocapitalize="characters" autocomplete="off"
-               aria-describedby="card-msg" placeholder="SANCHA-GIFT-XXXX-XXXX">
-        <button id="lookup-go" type="submit">Check balance</button>
+               aria-describedby="card-msg" placeholder="SANCHA-GIFT-… or SANCHA-TIN-…">
+        <button id="lookup-go" type="submit">Look up</button>
       </form>
       <p class="msg" id="card-msg" role="alert" aria-live="assertive"></p>
 
       <div id="card-details" class="card-box hidden">
-        <div class="bal"><span class="amt" id="bal-amt" role="status" aria-live="polite">£0.00</span><span class="lbl">Remaining balance</span></div>
+        <div class="bal"><span class="amt" id="bal-amt" role="status" aria-live="polite">£0.00</span><span class="lbl" id="bal-lbl">Remaining balance</span></div>
         <dl class="meta">
           <dt>Code</dt><dd id="d-code"></dd>
-          <dt>For</dt><dd id="d-for"></dd>
+          <dt id="dt-for">For</dt><dd id="d-for"></dd>
           <dt>Status</dt><dd id="d-status"></dd>
         </dl>
         <form id="redeem-form" class="redeem-row" novalidate>
-          <label for="amount">Amount to redeem (£)</label>
+          <label for="amount" id="lbl-amount">Amount to redeem (£)</label>
           <input id="amount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
           <label for="note">Note / receipt no. <span class="opt">optional</span></label>
           <input id="note" name="note" type="text" autocomplete="off" placeholder="e.g. SumUp receipt #">
@@ -103,13 +104,14 @@
       </div>
     </section>
 
-    <p class="foot">Redeems from the card balance. Charge any remainder on the SumUp machine as usual.</p>
+    <p class="foot">Gift cards: redeems from the balance — charge any remainder on the SumUp machine. Free-tin codes: single-use — ring the tin up on SumUp as a £0 sale as usual.</p>
   </main>
 
 <script>
   var ENDPOINT = "https://script.google.com/macros/s/AKfycbz05KCR_iDY4XhawaiE6Sh1tDdgsCr1-VcX7iMdqnqn9YXWgjAKEXMWUaDQelgDx-J6Gg/exec";
   var $ = function (id) { return document.getElementById(id); };
   var pin = "";
+  var currentKind = "gift";   // "gift" (balance) | "voucher" (free tin, single use)
 
   function money(n) { return "£" + (Number(n) || 0).toFixed(2); }
   function show(el, m, kind) { el.className = "msg " + (kind || ""); el.textContent = m || ""; }
@@ -152,13 +154,40 @@
 
   /* Step 2 — look up a card */
   function renderCard(res) {
-    $("bal-amt").textContent = money(res.balance);
+    currentKind = res.kind === "voucher" ? "voucher" : "gift";
+    var isVoucher = currentKind === "voucher";
+
+    // Headline: a balance for gift cards, "Free tin" for loyalty vouchers.
+    if (isVoucher) {
+      $("bal-amt").textContent = "Free tin";
+      $("bal-amt").classList.add("amt-sm");
+      $("bal-lbl").textContent = (res.freeTin ? res.freeTin + " · " : "") + "loyalty reward";
+    } else {
+      $("bal-amt").textContent = money(res.balance);
+      $("bal-amt").classList.remove("amt-sm");
+      $("bal-lbl").textContent = "Remaining balance";
+    }
+
     $("d-code").textContent = res.code;
+
+    // "For" (recipient/buyer) only applies to gift cards.
     var forTxt = res.recipientName || "";
     if (res.buyerName) forTxt += (forTxt ? " (from " + res.buyerName + ")" : "from " + res.buyerName);
     $("d-for").textContent = forTxt || "—";
-    var st = String(res.status || "Active");
+    $("dt-for").classList.toggle("hidden", isVoucher);
+    $("d-for").classList.toggle("hidden", isVoucher);
+
+    var st = String(res.status || (isVoucher ? "Unused" : "Active"));
     $("d-status").innerHTML = '<span class="status-' + st.toLowerCase() + '">' + st + "</span>";
+
+    // Redeem controls: hide the £ amount for vouchers; hide the whole form if a
+    // voucher is already used (nothing left to do).
+    var used = isVoucher && res.used;
+    $("lbl-amount").classList.toggle("hidden", isVoucher);
+    $("amount").classList.toggle("hidden", isVoucher);
+    $("redeem-go").textContent = isVoucher ? "Mark free tin redeemed" : "Redeem amount";
+    $("redeem-form").classList.toggle("hidden", used);
+
     renderHistory(res.history || []);
     $("card-details").classList.remove("hidden");
     $("amount").value = ""; $("note").value = "";
@@ -168,8 +197,11 @@
     if (!list.length) { h.classList.add("hidden"); ul.innerHTML = ""; return; }
     ul.innerHTML = list.map(function (x) {
       var meta = [x.channel, x.by].filter(Boolean).join(" · ") + " · " + fmtTime(x.time);
-      return '<li><span><span class="h-amt">-' + money(x.amount) + "</span><br><span class=\"h-meta\">" + meta +
-             "</span></span><span class=\"h-meta\">bal " + money(x.balance) + "</span></li>";
+      // amount 0 = a free-tin redemption (no monetary balance).
+      var amt = x.amount > 0 ? "-" + money(x.amount) : "Free tin";
+      var bal = x.amount > 0 ? "bal " + money(x.balance) : "";
+      return '<li><span><span class="h-amt">' + amt + "</span><br><span class=\"h-meta\">" + meta +
+             "</span></span><span class=\"h-meta\">" + bal + "</span></li>";
     }).join("");
     h.classList.remove("hidden");
   }
@@ -178,28 +210,33 @@
     e.preventDefault();
     show($("card-msg"), ""); $("card-details").classList.add("hidden");
     var code = ($("code").value || "").trim();
-    if (!code) { show($("card-msg"), "Enter a gift card code.", "err"); return; }
-    busy($("lookup-go"), true, "Check balance");
+    if (!code) { show($("card-msg"), "Enter a gift card or free-tin code.", "err"); return; }
+    busy($("lookup-go"), true, "Look up");
     post({ action: "lookupGift", code: code }).then(function (res) {
-      busy($("lookup-go"), false, "Check balance");
+      busy($("lookup-go"), false, "Look up");
       if (!res || res.error) { show($("card-msg"), (res && res.error) || "Something went wrong.", "err"); return; }
-      renderCard(res); $("amount").focus();
-    }).catch(function () { busy($("lookup-go"), false, "Check balance"); show($("card-msg"), "Network error — please try again.", "err"); });
+      renderCard(res);
+      (currentKind === "voucher" ? $("redeem-go") : $("amount")).focus();
+    }).catch(function () { busy($("lookup-go"), false, "Look up"); show($("card-msg"), "Network error — please try again.", "err"); });
   });
 
   /* Step 2 — redeem */
   $("redeem-form").addEventListener("submit", function (e) {
     e.preventDefault();
-    var code = ($("code").value || "").trim(), amount = Number($("amount").value);
-    var note = ($("note").value || "").trim();
-    if (!amount || amount <= 0) { show($("card-msg"), "Enter an amount to redeem.", "err"); return; }
-    busy($("redeem-go"), true, "Redeem amount");
-    post({ action: "redeemGift", code: code, amount: amount, note: note }).then(function (res) {
-      busy($("redeem-go"), false, "Redeem amount");
+    var code = ($("code").value || "").trim(), note = ($("note").value || "").trim();
+    var isVoucher = currentKind === "voucher";
+    var amount = Number($("amount").value);
+    if (!isVoucher && (!amount || amount <= 0)) { show($("card-msg"), "Enter an amount to redeem.", "err"); return; }
+    var label = isVoucher ? "Mark free tin redeemed" : "Redeem amount";
+    busy($("redeem-go"), true, label);
+    post({ action: "redeemGift", code: code, amount: isVoucher ? undefined : amount, note: note }).then(function (res) {
+      busy($("redeem-go"), false, label);
       if (!res || res.error) { show($("card-msg"), (res && res.error) || "Something went wrong.", "err"); return; }
       renderCard(res);
-      show($("card-msg"), "Redeemed " + money(res.redeemed) + " — remaining " + money(res.balance) + ".", "ok");
-    }).catch(function () { busy($("redeem-go"), false, "Redeem amount"); show($("card-msg"), "Network error — please try again.", "err"); });
+      show($("card-msg"), isVoucher
+        ? "Free tin redeemed — hand over one " + (res.freeTin || "tin") + "."
+        : "Redeemed " + money(res.redeemed) + " — remaining " + money(res.balance) + ".", "ok");
+    }).catch(function () { busy($("redeem-go"), false, label); show($("card-msg"), "Network error — please try again.", "err"); });
   });
 </script>
 </body>
