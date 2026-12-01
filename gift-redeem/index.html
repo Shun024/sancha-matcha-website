@@ -42,6 +42,7 @@
   .delivery-opts input:focus-visible+span{outline:3px solid var(--maroon);outline-offset:2px}
   .btn-link{display:block;text-decoration:none;text-align:center;margin-top:18px;background:var(--matcha-deep);color:var(--cream);border-radius:14px;padding:16px 20px;font-family:'Bitter',serif;font-size:13px;letter-spacing:.14em;text-transform:uppercase;line-height:20px}
   .btn-link:hover{background:var(--forest)}
+  .email-fix{display:inline;width:auto;min-height:auto;margin:0;padding:0;background:none;border:0;color:var(--matcha-deep);text-decoration:underline;font:inherit;letter-spacing:0;text-transform:none;cursor:pointer}
   .hello{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:4px}
   .hello .signout{flex:none;font-size:13px;color:var(--matcha-deep);background:none;border:0;padding:4px;margin:0;width:auto;min-height:auto;text-transform:none;letter-spacing:0;cursor:pointer;text-decoration:underline}
   .card-box{margin-top:22px;border:1px solid var(--line);border-radius:16px;overflow:hidden}
@@ -193,6 +194,27 @@
   }
   function busy(btn, on, label) { btn.disabled = on; btn.textContent = on ? "…" : label; }
 
+  // Catch a mistyped email domain (gmaiil.com → gmail.com) the way the checkout does.
+  var COMMON_DOMAINS = ["gmail.com","googlemail.com","yahoo.com","yahoo.co.uk","hotmail.com",
+    "hotmail.co.uk","outlook.com","live.com","icloud.com","me.com","aol.com","btinternet.com","sky.com"];
+  function lev(a, b) {
+    var m = a.length, n = b.length, d = [], i, j;
+    for (i = 0; i <= m; i++) d[i] = [i];
+    for (j = 0; j <= n; j++) d[0][j] = j;
+    for (i = 1; i <= m; i++) for (j = 1; j <= n; j++)
+      d[i][j] = Math.min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1] + (a.charAt(i-1) === b.charAt(j-1) ? 0 : 1));
+    return d[m][n];
+  }
+  function suggestEmail(email) {
+    var at = email.lastIndexOf("@"); if (at < 1) return null;
+    var dom = email.slice(at + 1).toLowerCase();
+    if (!dom || COMMON_DOMAINS.indexOf(dom) > -1) return null;
+    var best = null, bestD = 99;
+    COMMON_DOMAINS.forEach(function (d) { var dist = lev(dom, d); if (dist < bestD) { bestD = dist; best = d; } });
+    return (best && bestD > 0 && bestD <= 2) ? email.slice(0, at + 1) + best : null;
+  }
+  var _issueEmailOk = "";   // email the staff kept despite a typo nudge
+
   /* Step 1 — sign in */
   $("step-pin").addEventListener("submit", function (e) {
     e.preventDefault();
@@ -323,6 +345,7 @@
     var em = document.querySelector('input[name="i-method"][value="email"]'); if (em) em.checked = true;
     $("issue-result").classList.add("hidden");
     $("i-text").classList.add("hidden"); $("i-text").removeAttribute("href");
+    _issueEmailOk = "";
   }
   $("issue-form").addEventListener("submit", function (e) {
     e.preventDefault();
@@ -336,6 +359,15 @@
     if (!name) { show($("issue-msg"), "Enter the recipient’s name.", "err"); $("i-name").focus(); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { show($("issue-msg"), "Enter a valid recipient email.", "err"); $("i-email").focus(); return; }
     if (phone.replace(/[^\d]/g, "").length < 10) { show($("issue-msg"), "Enter a valid recipient phone number.", "err"); $("i-phone").focus(); return; }
+    // Likely-mistyped email domain → nudge once (staff can press again to keep it as typed).
+    var sug = suggestEmail(email);
+    if (sug && _issueEmailOk !== email.toLowerCase()) {
+      _issueEmailOk = email.toLowerCase();
+      var em = $("issue-msg"); em.className = "msg err";
+      em.innerHTML = 'Did you mean <button type="button" class="email-fix" data-fix="' + sug.replace(/"/g, "&quot;") +
+        '">' + sug + '</button>? If <b>' + email.replace(/[<>&]/g, "") + '</b> is right, press Create gift card again.';
+      return;
+    }
     busy($("issue-go"), true, "Create gift card");
     post({ action: "issueGift", amount: amount, deliveryMethod: method,
            recipientName: name, recipientEmail: email, recipientPhone: phone,
@@ -361,6 +393,14 @@
       $("issue-result").classList.remove("hidden");
       show($("issue-msg"), "Gift card created — take " + money(res.amount) + " on SumUp.", "ok");
     }).catch(function () { busy($("issue-go"), false, "Create gift card"); show($("issue-msg"), "Network error — please try again.", "err"); });
+  });
+  // Tap the suggested email to apply the correction.
+  $("issue-msg").addEventListener("click", function (e) {
+    var b = e.target && e.target.classList && e.target.classList.contains("email-fix") ? e.target : null;
+    if (b && b.getAttribute("data-fix")) {
+      $("i-email").value = b.getAttribute("data-fix"); _issueEmailOk = "";
+      show($("issue-msg"), ""); $("i-email").focus();
+    }
   });
   $("i-copy").addEventListener("click", function () {
     var code = $("i-code").textContent || "";
