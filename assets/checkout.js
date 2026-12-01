@@ -7,10 +7,19 @@
 (function () {
   "use strict";
 
-  // Checkout Apps Script "/exec" URL. Now the orders@ deployment (runs under
-  // orders@sanchamatcha.co.uk → emails send from orders@; reads the original sheet).
-  // Still the SANDBOX SumUp key — swap to the live key in Script Properties at go-live.
-  var CHECKOUT_ENDPOINT = "https://script.google.com/macros/s/AKfycbz05KCR_iDY4XhawaiE6Sh1tDdgsCr1-VcX7iMdqnqn9YXWgjAKEXMWUaDQelgDx-J6Gg/exec";
+  // Checkout Apps Script "/exec" URLs.
+  //   LIVE    — the production deployment (holds the LIVE SumUp key); used on the
+  //             real domain. Real cards are charged.
+  //   SANDBOX — a SECOND deployment whose Script Properties hold the SANDBOX SumUp
+  //             key (ideally with SHEET_ID pointing at a COPY of the sheet, so test
+  //             orders don't touch real stock). Used only on the *.github.io PREVIEW
+  //             so the client can trial the purchase flow with SumUp test cards — no
+  //             real money moves (amount £11 always fails by design). Paste the
+  //             sandbox deployment's /exec URL between the quotes to enable it.
+  var LIVE_CHECKOUT_ENDPOINT    = "https://script.google.com/macros/s/AKfycbz05KCR_iDY4XhawaiE6Sh1tDdgsCr1-VcX7iMdqnqn9YXWgjAKEXMWUaDQelgDx-J6Gg/exec";
+  var SANDBOX_CHECKOUT_ENDPOINT = "";   // <-- paste the sandbox /exec here
+  var IS_PREVIEW = /\.github\.io$/.test(location.hostname);
+  var CHECKOUT_ENDPOINT = IS_PREVIEW ? SANDBOX_CHECKOUT_ENDPOINT : LIVE_CHECKOUT_ENDPOINT;
 
   // Customer-facing contact (matches the backend REPLY_TO).
   var CONTACT_EMAIL = "contact@sanchamatcha.co.uk";
@@ -418,7 +427,9 @@
 
   /* ---- network ------------------------------------------------------------ */
   function post(body) {
-    if (!CHECKOUT_ENDPOINT) return Promise.reject("CHECKOUT_ENDPOINT is empty — paste the Apps Script /exec URL in assets/checkout.js");
+    if (!CHECKOUT_ENDPOINT) return Promise.reject(IS_PREVIEW
+      ? "This is a preview — online payment runs in test mode and isn't switched on here yet."
+      : "CHECKOUT_ENDPOINT is empty — paste the Apps Script /exec URL in assets/checkout.js");
     // text/plain keeps it a "simple" request so the browser skips the CORS
     // preflight that Apps Script can't answer. Backend reads e.postData.contents.
     return fetch(CHECKOUT_ENDPOINT, {
