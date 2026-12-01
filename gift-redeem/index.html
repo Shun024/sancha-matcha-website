@@ -152,7 +152,12 @@
   </main>
 
 <script>
-  var ENDPOINT = "https://script.google.com/macros/s/AKfycbz05KCR_iDY4XhawaiE6Sh1tDdgsCr1-VcX7iMdqnqn9YXWgjAKEXMWUaDQelgDx-J6Gg/exec";
+  // Live checkout project on the real domain; the sandbox copy (v3) on the *.github.io
+  // preview, so staff-page testing (incl. issueGift / free-tin redeem) works without
+  // the live project needing the latest paste.
+  var LIVE_ENDPOINT    = "https://script.google.com/macros/s/AKfycbz05KCR_iDY4XhawaiE6Sh1tDdgsCr1-VcX7iMdqnqn9YXWgjAKEXMWUaDQelgDx-J6Gg/exec";
+  var SANDBOX_ENDPOINT = "https://script.google.com/macros/s/AKfycbyB8Qn9kWtEnpfkFk7Zd4g9o2yRwEKIUGEvSnfhT_AzG1iDco9COuhVuk5tBNUFzrhC6g/exec";
+  var ENDPOINT = /\.github\.io$/.test(location.hostname) ? SANDBOX_ENDPOINT : LIVE_ENDPOINT;
   var $ = function (id) { return document.getElementById(id); };
   var pin = "";
   var currentKind = "gift";   // "gift" (balance) | "voucher" (free tin, single use)
