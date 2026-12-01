@@ -649,11 +649,20 @@ var FROM_EMAIL = 'orders@sanchamatcha.co.uk';          // branded sender (see fr
 var REPLY_TO  = 'contact@sanchamatcha.co.uk';
 var SITE_URL  = 'https://sanchamatcha.co.uk';
 var LOGO_URL  = SITE_URL + '/assets/logo-cream.png';   // cream logo for the dark header
-// TODO client: approve / replace this thank-you line.
+// TODO client: approve / replace these thank-you lines.
 var THANKYOU_COPY = 'Thank you for your order — every tin is whisked and packed with care. ' +
   'We\'ll email you tracking as soon as it\'s on its way.';
-// Shown as a dedicated "Delivery" line on the receipt.
+// Used when the order is a gift card only (digital — nothing ships, no tracking).
+var GIFT_THANKYOU_COPY = 'Thank you for your purchase! Your gift card code has been emailed to the ' +
+  'recipient, with a copy to you. It can be spent at checkout online or in store, across several ' +
+  'orders until the balance runs out.';
+// Shown as a dedicated "Delivery" line on the receipt (physical orders only).
 var DELIVERY_ESTIMATE = 'Dispatched within 1–2 working days &middot; Royal Mail delivery in 2–3 days';
+
+// True if the order contains anything that physically ships (i.e. not gift-card-only).
+function hasPhysical_(pending) {
+  return (pending.lines || []).some(function (l) { return !l.gift; });
+}
 // Business details for the receipt footer (legal name + registered address + VAT).
 var BUSINESS_FOOTER = 'VS Partners Ltd trading as SANcha &middot; ' +
   '3rd Floor, 86-90 Paul Street, London, England, EC2A 4NE' +
@@ -710,15 +719,17 @@ function confirmationText_(co, pending) {
   var lines = (pending.lines || []).map(function (l) {
     return '  ' + l.qty + ' x ' + l.name + '  ' + gbp_(l.price * l.qty);
   }).join('\n');
-  var t = 'Thank you for your order!\n\nOrder ' + co.checkout_reference + '\n\n' + lines +
+  var physical = hasPhysical_(pending);
+  var t = (physical ? 'Thank you for your order!' : 'Thank you for your gift card purchase!') +
+    '\n\nOrder ' + co.checkout_reference + '\n\n' + lines +
     '\n\nSubtotal: ' + gbp_(pending.subtotal != null ? pending.subtotal : pending.total);
-  if (pending.shipping) t += '\nShipping: ' + gbp_(pending.shipping);
-  else if (pending.subtotal != null) t += '\nShipping: Free';
+  if (physical) t += '\nShipping: ' + (pending.shipping ? gbp_(pending.shipping) : 'Free');
   if (pending.discount) t += '\n' + (pending.codeType === 'voucher' ? 'Free tin' : 'Gift card') + ': -' + gbp_(pending.discount);
   t += '\nTotal: ' + gbp_(pending.total);
   if (VAT_MODE === 'inc') t += '\n\nIncludes VAT (' + Math.round(VAT_RATE * 100) + '%): ' + gbp_(vatIncluded_(pending.total)) +
     (VAT_NUMBER ? '\nVAT no. ' + VAT_NUMBER : '');
-  t += '\n\nDelivery: ' + DELIVERY_ESTIMATE.replace(/&middot;/g, '·');
+  t += physical ? ('\n\nDelivery: ' + DELIVERY_ESTIMATE.replace(/&middot;/g, '·'))
+                : '\n\nYour gift card code has been emailed to the recipient (and a copy to you).';
   t += '\n\n' + SITE_URL;
   return t;
 }
@@ -735,6 +746,7 @@ function confirmationHtml_(co, pending) {
         gbp_(l.price * l.qty) + '</td></tr>';
   }).join('');
 
+  var physical = hasPhysical_(pending);
   var hasBreak = pending.subtotal != null;
   var shipTxt = pending.shipping ? gbp_(pending.shipping) : 'Free';
   var discRow = pending.discount
@@ -742,7 +754,7 @@ function confirmationHtml_(co, pending) {
     : '';
   var totalsRows =
     (hasBreak ? totalRow_('Subtotal', gbp_(pending.subtotal), false) +
-                totalRow_('Shipping', shipTxt, false) : '') +
+                (physical ? totalRow_('Shipping', shipTxt, false) : '') : '') +
     discRow +
     totalRow_('Total', gbp_(pending.total), true);
 
@@ -761,7 +773,7 @@ function confirmationHtml_(co, pending) {
         '<tr><td style="padding:32px 32px 8px;">' +
           '<h1 style="margin:0 0 6px;color:' + C_GREEN + ';font-size:24px;font-weight:normal;">Thank you for your order</h1>' +
           '<p style="margin:0 0 4px;color:' + C_MAROON + ';font-size:13px;letter-spacing:.08em;text-transform:uppercase;">Order ' + escHtml_(co.checkout_reference) + '</p>' +
-          '<p style="margin:16px 0 0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;">' + escHtml_(THANKYOU_COPY) + '</p>' +
+          '<p style="margin:16px 0 0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;">' + escHtml_(physical ? THANKYOU_COPY : GIFT_THANKYOU_COPY) + '</p>' +
         '</td></tr>' +
         // order summary
         '<tr><td style="padding:16px 32px 8px;">' +
@@ -770,14 +782,17 @@ function confirmationHtml_(co, pending) {
             Math.round(VAT_RATE * 100) + '%): ' + gbp_(vatIncluded_(pending.total)) +
             (VAT_NUMBER ? ' &middot; VAT no. ' + escHtml_(VAT_NUMBER) : '') + '</p>' : '') +
         '</td></tr>' +
-        // delivery estimate
-        '<tr><td style="padding:16px 32px 0;">' +
-          '<p style="margin:0 0 6px;color:' + C_MAROON + ';font-size:12px;letter-spacing:.08em;text-transform:uppercase;">Delivery</p>' +
-          '<p style="margin:0;color:' + C_GREEN + ';font-size:15px;line-height:1.5;">' + DELIVERY_ESTIMATE + '</p></td></tr>' +
-        // delivery address
-        (addr ? '<tr><td style="padding:16px 32px;">' +
-          '<p style="margin:0 0 6px;color:' + C_MAROON + ';font-size:12px;letter-spacing:.08em;text-transform:uppercase;">Delivering to</p>' +
-          '<p style="margin:0;color:' + C_GREEN + ';font-size:15px;line-height:1.5;">' + addr + '</p></td></tr>' : '') +
+        // delivery estimate + address — physical orders only (gift cards are emailed)
+        (physical
+          ? '<tr><td style="padding:16px 32px 0;">' +
+              '<p style="margin:0 0 6px;color:' + C_MAROON + ';font-size:12px;letter-spacing:.08em;text-transform:uppercase;">Delivery</p>' +
+              '<p style="margin:0;color:' + C_GREEN + ';font-size:15px;line-height:1.5;">' + DELIVERY_ESTIMATE + '</p></td></tr>' +
+            (addr ? '<tr><td style="padding:16px 32px;">' +
+              '<p style="margin:0 0 6px;color:' + C_MAROON + ';font-size:12px;letter-spacing:.08em;text-transform:uppercase;">Delivering to</p>' +
+              '<p style="margin:0;color:' + C_GREEN + ';font-size:15px;line-height:1.5;">' + addr + '</p></td></tr>' : '')
+          : '<tr><td style="padding:16px 32px;">' +
+              '<p style="margin:0 0 6px;color:' + C_MAROON + ';font-size:12px;letter-spacing:.08em;text-transform:uppercase;">Your gift card</p>' +
+              '<p style="margin:0;color:' + C_GREEN + ';font-size:15px;line-height:1.5;">The code has been emailed to the recipient, with a copy to you — spend it online at checkout or in store.</p></td></tr>') +
         // footer
         '<tr><td style="padding:24px 32px 32px;border-top:1px solid ' + C_LINE + ';">' +
           '<p style="margin:0;color:' + C_GREEN + ';font-size:13px;line-height:1.6;">Questions? Just reply to this email and it\'ll reach us at ' + REPLY_TO + '.</p>' +
