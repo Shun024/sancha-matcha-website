@@ -110,7 +110,9 @@ function createCheckout_(req) {
     physical  += p.price * qty;
     lines.push({ key: p.key, name: p.name, qty: qty, price: p.price });
   });
-  var shipping = shipping_(physical);   // gift cards are digital — no shipping, don't unlock free delivery
+  // Gift cards are digital (emailed) — they never add to `physical`, so they don't
+  // unlock free delivery; and an order with no physical goods (gift-only) ships for £0.
+  var shipping = physical > 0 ? shipping_(physical) : 0;
   var total    = round2_(subtotal + shipping);
 
   // Optional redemption code (gift card / loyalty voucher). Discount is computed
