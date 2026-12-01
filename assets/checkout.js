@@ -17,7 +17,7 @@
   //             real money moves (amount £11 always fails by design). Paste the
   //             sandbox deployment's /exec URL between the quotes to enable it.
   var LIVE_CHECKOUT_ENDPOINT    = "https://script.google.com/macros/s/AKfycbz05KCR_iDY4XhawaiE6Sh1tDdgsCr1-VcX7iMdqnqn9YXWgjAKEXMWUaDQelgDx-J6Gg/exec";
-  var SANDBOX_CHECKOUT_ENDPOINT = "";   // <-- paste the sandbox /exec here
+  var SANDBOX_CHECKOUT_ENDPOINT = "https://script.google.com/macros/s/AKfycbyB8Qn9kWtEnpfkFk7Zd4g9o2yRwEKIUGEvSnfhT_AzG1iDco9COuhVuk5tBNUFzrhC6g/exec";
   var IS_PREVIEW = /\.github\.io$/.test(location.hostname);
   var CHECKOUT_ENDPOINT = IS_PREVIEW ? SANDBOX_CHECKOUT_ENDPOINT : LIVE_CHECKOUT_ENDPOINT;
 
