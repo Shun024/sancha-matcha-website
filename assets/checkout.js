@@ -536,6 +536,6 @@
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
 
   /* ---- expose for product buttons ----------------------------------------- */
-  window.SANchaCart = { add: add, addGift: addGift, open: open, close: close, count: count, total: total };
+  window.SANchaCart = { add: add, addGift: addGift, open: open, close: close, count: count, total: total, suggestEmail: suggestEmail };
   renderCount();
 })();

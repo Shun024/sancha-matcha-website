@@ -237,6 +237,17 @@
     });
   });
   function err(m) { var e = document.getElementById("gift-err"); if (e) { e.hidden = false; e.textContent = m; } }
+  var _giftEmailOk = "";   // recipient email kept despite a typo nudge
+  // Apply a tapped "did you mean" suggestion.
+  (function () { var e = document.getElementById("gift-err"); if (!e) return;
+    e.addEventListener("click", function (ev) {
+      var b = ev.target && ev.target.classList && ev.target.classList.contains("email-fix") ? ev.target : null;
+      if (b && b.getAttribute("data-email")) {
+        document.getElementById("gift-remail").value = b.getAttribute("data-email");
+        _giftEmailOk = ""; e.hidden = true; e.textContent = ""; document.getElementById("gift-remail").focus();
+      }
+    });
+  })();
   f.addEventListener("submit", function (e) {
     e.preventDefault();
     var box = document.getElementById("gift-err"); if (box) box.hidden = true;
@@ -245,6 +256,15 @@
     if (!amt || amt < 5 || amt > 500) { err("Please choose an amount between £5 and £500."); return; }
     var remail = (document.getElementById("gift-remail").value || "").trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(remail)) { err("Please enter a valid recipient email address."); return; }
+    // Likely-mistyped domain (gmaiil.com → gmail.com) → nudge once; submit again to keep as typed.
+    var sug = window.SANchaCart && window.SANchaCart.suggestEmail ? window.SANchaCart.suggestEmail(remail) : null;
+    if (sug && _giftEmailOk !== remail.toLowerCase()) {
+      _giftEmailOk = remail.toLowerCase();
+      if (box) { box.hidden = false;
+        box.innerHTML = 'Did you mean <button type="button" class="email-fix" data-email="' + sug + '">' + sug +
+          '</button>? If ' + remail.replace(/[<>&]/g, "") + ' is right, add to basket again.'; }
+      return;
+    }
     if (!window.SANchaCart) { err("Basket isn't ready — please refresh and try again."); return; }
     window.SANchaCart.addGift(amt,
       (document.getElementById("gift-rname").value || "").trim(),
