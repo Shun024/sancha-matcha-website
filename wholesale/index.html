@@ -60,17 +60,32 @@
         <label class="wf-field"><span class="wf-q">Email</span><input type="email" name="Email" required></label>
         <label class="wf-field"><span class="wf-q">Phone</span>
           <span style="display:flex;gap:8px">
-            <select id="ws-phone-code" aria-label="Country dialling code" required style="flex:0 0 auto;width:auto">
-              <option value="+44" selected>+44</option>
-              <option value="+353">+353</option>
-              <option value="+1">+1</option>
-              <option value="+33">+33</option>
-              <option value="+49">+49</option>
-              <option value="+34">+34</option>
-              <option value="+39">+39</option>
-              <option value="+31">+31</option>
-              <option value="+61">+61</option>
-            </select>
+            <input id="ws-phone-code" list="ws-dial-codes" value="+44" inputmode="tel" aria-label="Country dialling code" placeholder="+44" required pattern="\+?[0-9 ]{1,6}" title="Dialling code, e.g. +44" style="flex:0 0 auto;width:96px">
+            <datalist id="ws-dial-codes">
+              <option value="+44">United Kingdom</option>
+              <option value="+353">Ireland</option>
+              <option value="+1">US / Canada</option>
+              <option value="+33">France</option>
+              <option value="+49">Germany</option>
+              <option value="+34">Spain</option>
+              <option value="+39">Italy</option>
+              <option value="+31">Netherlands</option>
+              <option value="+351">Portugal</option>
+              <option value="+32">Belgium</option>
+              <option value="+41">Switzerland</option>
+              <option value="+45">Denmark</option>
+              <option value="+46">Sweden</option>
+              <option value="+47">Norway</option>
+              <option value="+61">Australia</option>
+              <option value="+64">New Zealand</option>
+              <option value="+65">Singapore</option>
+              <option value="+852">Hong Kong</option>
+              <option value="+81">Japan</option>
+              <option value="+82">South Korea</option>
+              <option value="+86">China</option>
+              <option value="+91">India</option>
+              <option value="+971">UAE</option>
+            </datalist>
             <input type="tel" name="Phone" inputmode="tel" placeholder="7123 456789" required style="flex:1 1 auto">
           </span></label>
         <label class="wf-field"><span class="wf-q">Business type</span><select name="Business type" required><option value="">Select…</option><option>Café</option><option>Restaurant</option><option>Retailer</option><option>Distributor</option><option>Other</option></select></label>
