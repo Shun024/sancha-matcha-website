@@ -75,9 +75,13 @@
         if(!el.value) return;
         data.append(el.name, el.value);
       });
-      // Phone is split into a dialling-code select (+44…) + number; store one value.
+      // Phone = a typeable dialling code (+44…, or any code the user types) + number;
+      // normalise the code (leading +, digits only) and store one combined value.
       var pcEl=f.querySelector('#ws-phone-code'), phEl=f.elements['Phone'];
-      if(pcEl && phEl && phEl.value){ data.set('Phone', (pcEl.value+' '+phEl.value.trim()).trim()); }
+      if(pcEl && phEl && phEl.value){
+        var code=(pcEl.value||'').replace(/[^\d+]/g,''); if(code && code.charAt(0)!=='+') code='+'+code;
+        data.set('Phone', (code+' '+phEl.value.trim()).trim());
+      }
       data.append('source','wholesale-enquiry');
       fetch(FORM_ENDPOINT,{method:'POST',mode:'no-cors',
             headers:{'Content-Type':'application/x-www-form-urlencoded'},body:data})
