@@ -375,7 +375,13 @@
   // Draw a scannable QR so a walk-in can scan it off the screen. It encodes a shop
   // link carrying the code, so a customer's phone opens the shop; the staff scanner
   // pulls the code back out of the same QR.
-  function qrTarget(code) { return "https://sanchamatcha.co.uk/?gc=" + encodeURIComponent(code) + "#tins"; }
+  function qrTarget(code) {
+    // Point at the same site this page is served from (live on live, preview on
+    // preview) so the QR is testable in either place; gift-redeem/ sits one level
+    // under the shop home.
+    var root = location.origin + location.pathname.replace(/gift-redeem\/.*$/, "");
+    return root + "?gc=" + encodeURIComponent(code) + "#tins";
+  }
   function renderIssueQr(code) {
     var box = $("i-qr"); if (!box) return;
     box.innerHTML = "";
