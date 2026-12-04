@@ -535,6 +535,21 @@
   document.addEventListener("submit", function (e) { if (e.target && e.target.id === "details-form") submitDetails(e); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
 
+  /* ---- gift card arriving via a scanned QR (?gc=CODE) ----------------------
+   * The gift-card QR links here; pre-apply the code so it's ready at checkout. */
+  (function () {
+    try {
+      var gc = (location.search.match(/[?&]gc=([^&#]+)/) || [])[1];
+      if (!gc) return;
+      gc = decodeURIComponent(gc).trim().toUpperCase();
+      if (!gc) return;
+      appliedCode = gc;
+      var inp = el("cart-code"); if (inp) inp.value = gc;
+      var msg = el("cart-code-msg");
+      if (msg) { msg.className = "cart-code-msg ok"; msg.textContent = "Gift card " + gc + " added — your balance applies at checkout."; }
+    } catch (e) { /* ignore */ }
+  })();
+
   /* ---- expose for product buttons ----------------------------------------- */
   window.SANchaCart = { add: add, addGift: addGift, open: open, close: close, count: count, total: total, suggestEmail: suggestEmail };
   renderCount();

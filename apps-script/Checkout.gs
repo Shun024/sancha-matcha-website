@@ -385,12 +385,17 @@ function qrBlob_(text) {
   } catch (e) { console.error('QR generation failed: ' + e); return null; }
 }
 
+// The gift-card QR encodes a SHOP link that carries the code (?gc=…). A customer
+// scanning it with their phone lands on the shop (with the card auto-applied at
+// checkout); the in-store staff scanner reads the same QR and pulls the code out.
+function giftQrTarget_(code) { return SITE_URL + '/?gc=' + encodeURIComponent(code) + '#tins'; }
+
 function sendGiftCard_(code, g, buyer) {
   var amount = gbp_(g.price);
-  var qr = qrBlob_(code);                       // inline QR of the code (null if it fails)
+  var qr = qrBlob_(giftQrTarget_(code));        // inline QR → shop link carrying the code (null if it fails)
   var qrImg = qr ? ('<p style="margin:16px 0 0;text-align:center;"><img src="cid:giftqr" alt="Gift card QR code" ' +
     'width="150" height="150" style="display:inline-block;border:0;background:#fff;padding:8px;border-radius:12px;"></p>' +
-    '<p style="margin:6px 0 0;text-align:center;color:' + C_STONE + ';font-size:12px;">Show this QR in store to redeem</p>') : '';
+    '<p style="margin:6px 0 0;text-align:center;color:' + C_STONE + ';font-size:12px;">Scan to shop online, or show this in store to redeem</p>') : '';
   function opt_(html) {
     var o = { name: FROM_NAME, replyTo: REPLY_TO, htmlBody: brandEmail_(html) };
     if (qr) o.inlineImages = { giftqr: qr.copyBlob() };   // fresh copy per email

@@ -348,12 +348,15 @@
     $("i-qr").innerHTML = "";
     _issueEmailOk = "";
   }
-  // Draw a scannable QR of the new code so a walk-in can scan it off the screen.
+  // Draw a scannable QR so a walk-in can scan it off the screen. It encodes a shop
+  // link carrying the code, so a customer's phone opens the shop; the staff scanner
+  // pulls the code back out of the same QR.
+  function qrTarget(code) { return "https://sanchamatcha.co.uk/?gc=" + encodeURIComponent(code) + "#tins"; }
   function renderIssueQr(code) {
     var box = $("i-qr"); if (!box) return;
     box.innerHTML = "";
     if (typeof qrcode === "undefined") return;
-    try { var q = qrcode(0, "M"); q.addData(code); q.make(); box.innerHTML = q.createImgTag(5, 8); }
+    try { var q = qrcode(0, "M"); q.addData(qrTarget(code)); q.make(); box.innerHTML = q.createImgTag(5, 8); }
     catch (e) { /* QR optional — code is shown above regardless */ }
   }
   $("issue-form").addEventListener("submit", function (e) {
@@ -444,10 +447,12 @@
       var img = _scanCtx.getImageData(0, 0, v.videoWidth, v.videoHeight);
       var r = window.jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
       if (r && r.data) {
-        var code = r.data.trim();
-        var m = code.match(/SAN[A-Z]*-[A-Z0-9-]+/i);   // pull the code out if the QR holds a URL
+        var raw = r.data.trim(), code = raw;
+        var gc = raw.match(/[?&]gc=([^&#\s]+)/i);        // shop-link QR carries the code as ?gc=
+        if (gc) code = decodeURIComponent(gc[1]);
+        else { var m = raw.match(/SAN[A-Z]*-[A-Z0-9-]+/i); if (m) code = m[0]; }
         stopScan();
-        $("code").value = (m ? m[0] : code).toUpperCase();
+        $("code").value = code.toUpperCase();
         $("lookup-form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
         return;
       }
