@@ -34,6 +34,9 @@
   .tabs .tab{flex:1;margin-top:0;background:#fff;color:var(--matcha-deep);border:1.5px solid var(--line);font-size:12px;letter-spacing:.08em;padding:12px 8px;min-height:auto}
   .tabs .tab[aria-selected="true"]{background:var(--matcha-deep);color:var(--cream);border-color:var(--matcha-deep)}
   .issued-code{background:var(--matcha-deep);color:var(--cream);padding:22px 16px;text-align:center;font-size:23px;letter-spacing:.06em;font-weight:700;word-break:break-all}
+  .issue-qr{text-align:center;padding:18px 16px 4px;background:#fff}
+  .issue-qr:empty{display:none}
+  .issue-qr img{width:180px;height:180px;image-rendering:pixelated}
   .email-fix{display:inline;width:auto;min-height:auto;margin:0;padding:0;background:none;border:0;color:var(--matcha-deep);text-decoration:underline;font:inherit;letter-spacing:0;text-transform:none;cursor:pointer}
   .scan-overlay{position:fixed;inset:0;z-index:100;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px}
   .scan-overlay.hidden{display:none}
@@ -143,6 +146,7 @@
 
       <div id="issue-result" class="card-box hidden">
         <div class="issued-code" id="i-code" role="status" aria-live="polite"></div>
+        <div class="issue-qr" id="i-qr" aria-hidden="true"></div>
         <dl class="meta">
           <dt>Value</dt><dd id="i-val"></dd>
           <dt>Code sent</dt><dd id="i-emailed"></dd>
@@ -166,6 +170,7 @@
   </div>
 
 <script src="../assets/jsqr.js"></script>
+<script src="../assets/qrcode.js"></script>
 <script>
   // Live checkout project on the real domain; the sandbox copy (v3) on the *.github.io
   // preview, so staff-page testing (incl. issueGift / free-tin redeem) works without
@@ -340,7 +345,16 @@
   function resetIssue() {
     ["i-amount", "i-name", "i-email", "i-msg", "i-note"].forEach(function (id) { $(id).value = ""; });
     $("issue-result").classList.add("hidden");
+    $("i-qr").innerHTML = "";
     _issueEmailOk = "";
+  }
+  // Draw a scannable QR of the new code so a walk-in can scan it off the screen.
+  function renderIssueQr(code) {
+    var box = $("i-qr"); if (!box) return;
+    box.innerHTML = "";
+    if (typeof qrcode === "undefined") return;
+    try { var q = qrcode(0, "M"); q.addData(code); q.make(); box.innerHTML = q.createImgTag(5, 8); }
+    catch (e) { /* QR optional — code is shown above regardless */ }
   }
   $("issue-form").addEventListener("submit", function (e) {
     e.preventDefault();
@@ -367,6 +381,7 @@
       busy($("issue-go"), false, "Create gift card");
       if (!res || res.error) { show($("issue-msg"), (res && res.error) || "Something went wrong.", "err"); return; }
       $("i-code").textContent = res.code;
+      renderIssueQr(res.code);
       $("i-val").textContent = money(res.amount);
       $("i-emailed").textContent = res.emailed ? ("Emailed to " + (res.recipientEmail || email))
         : "Not emailed — copy the code and send it to the customer";
