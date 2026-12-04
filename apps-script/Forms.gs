@@ -70,8 +70,8 @@ function authorizeEmail() {
 // is the deployed version. If you see this text, the latest forms code is live.
 function doGet() {
   return ContentService.createTextOutput(
-    'SANcha forms backend v3 — routes: waitlist, wholesale, contact, returns, loyalty-redemption (with auto-replies). ' +
-    'If you can read this, the latest code is deployed.');
+    'SANcha forms backend v4 — routes: waitlist, wholesale, contact, returns, loyalty-redemption ' +
+    '(auto-replies + owner notifications on wholesale/contact/returns). If you can read this, the latest code is deployed.');
 }
 
 function doPost(e) {
@@ -82,10 +82,12 @@ function doPost(e) {
       case 'wholesale-enquiry':
         saveDynamic(ss, 'Wholesale Enquiries', p);
         autoReply_(p, 'We’ve received your wholesale enquiry', 'wholesale');
+        notifyOwner_(p, 'wholesale enquiry');
         break;
       case 'contact':
         saveDynamic(ss, 'Contact', p);
         autoReply_(p, 'We’ve received your message', 'contact');
+        notifyOwner_(p, 'contact enquiry');
         break;
       case 'returns-request':
         // Save any uploaded photo/video evidence to Drive first; store the links
@@ -97,6 +99,7 @@ function doPost(e) {
         delete p.evidence_json;   // never write the raw base64 into the sheet
         saveDynamic(ss, 'Returns', p);
         autoReply_(p, 'We’ve received your return request', 'returns');
+        notifyOwner_(p, 'return request');
         break;
       case 'loyalty-redemption':
         // Completed loyalty card (6 stickers). Save the photo(s) of the card to
@@ -220,6 +223,30 @@ function saveDynamic(ss, tabName, p) {
     return h === 'Timestamp' ? new Date() : (p[h] != null ? p[h] : '');
   });
   sh.appendRow(row);
+}
+
+// Where new-enquiry notifications go. Set a Script Property FORM_ALERT_TO to send
+// them elsewhere (e.g. business@); defaults to contact@.
+function alertTo_() {
+  return (PropertiesService.getScriptProperties().getProperty('FORM_ALERT_TO') || 'contact@sanchamatcha.co.uk').trim();
+}
+
+// Best-effort internal notification to the business when a form comes in, listing
+// the submitted details. Reply-to is set to the customer so staff can reply direct.
+// Never fails the save (wrapped). `label` = human name of the form.
+function notifyOwner_(p, label) {
+  try {
+    var to = alertTo_(); if (!to) return;
+    var skip = { source: 1, evidence_json: 1, company_hp: 1 };
+    var details = Object.keys(p).filter(function (k) {
+      return !skip[k] && p[k] !== '' && p[k] != null;
+    }).map(function (k) { return k + ': ' + p[k]; }).join('\n');
+    var who = (p.Name || p.name || p['Your name'] || '').toString().trim();
+    var customer = p.Email || p.email || '';
+    GmailApp.sendEmail(to, 'New ' + label + (who ? ' from ' + who : '') + ' — SANcha',
+      'A new ' + label + ' just came in via the website:\n\n' + details + '\n\n— SANcha website',
+      { name: FROM_NAME, replyTo: (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(customer) ? customer : REPLY_TO) });
+  } catch (err) { console.error('owner notify failed: ' + err); }
 }
 
 // Best-effort branded auto-reply to the submitter. `kind` selects the message body.
