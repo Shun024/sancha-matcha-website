@@ -217,6 +217,32 @@
   }
   var _issueEmailOk = "";   // email the staff kept despite a typo nudge
 
+  /* --- Staff session + scanned-QR handling --------------------------------
+   * Signing in remembers this device as a staff till (STAFF_KEY). The shop page
+   * reads the same flag to route a scanned gift card QR straight here. A code in
+   * the URL (?code=, from the QR) is looked up automatically once signed in, and
+   * the PIN is only asked once per shift (SESSION_MS). */
+  var STAFF_KEY = "sancha_staff";
+  var SESSION_MS = 12 * 60 * 60 * 1000;
+  var pendingCode = (location.search.match(/[?&]code=([^&#]+)/) || [])[1];
+  pendingCode = pendingCode ? decodeURIComponent(pendingCode).trim().toUpperCase() : "";
+
+  function loadStaff()  { try { return JSON.parse(localStorage.getItem(STAFF_KEY) || "null"); } catch (e) { return null; } }
+  function saveStaff(p, name) { try { localStorage.setItem(STAFF_KEY, JSON.stringify({ pin: p, name: name, ts: Date.now() })); } catch (e) {} }
+  function clearStaff() { try { localStorage.removeItem(STAFF_KEY); } catch (e) {} }
+
+  // Reveal the signed-in view, greet, and if we arrived from a scanned QR, look it up.
+  function enterStaff(name) {
+    $("hello").textContent = "Hi " + (name || "there");
+    $("step-pin").classList.add("hidden");
+    $("step-card").classList.remove("hidden");
+    if (pendingCode) {
+      selectTab("redeem");
+      $("code").value = pendingCode; pendingCode = "";
+      $("lookup-form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    } else { $("code").focus(); }
+  }
+
   /* Step 1 — sign in */
   $("step-pin").addEventListener("submit", function (e) {
     e.preventDefault();
@@ -226,16 +252,14 @@
     post({ action: "staffLogin" }).then(function (res) {
       busy($("pin-go"), false, "Continue");
       if (!res || res.error) { show($("pin-msg"), (res && res.error) || "Something went wrong.", "err"); return; }
-      $("hello").textContent = "Hi " + (res.name || "there");
-      $("step-pin").classList.add("hidden");
-      $("step-card").classList.remove("hidden");
-      $("code").focus();
+      saveStaff(pin, res.name || "");
+      enterStaff(res.name);
     }).catch(function () { busy($("pin-go"), false, "Continue"); show($("pin-msg"), "Network error — please try again.", "err"); });
   });
 
-  /* Sign out */
+  /* Sign out (also stops this device acting as a staff till) */
   $("signout").addEventListener("click", function () {
-    pin = ""; $("pin").value = ""; $("code").value = "";
+    pin = ""; clearStaff(); $("pin").value = ""; $("code").value = "";
     $("card-details").classList.add("hidden");
     resetIssue(); selectTab("redeem");
     show($("card-msg"), ""); show($("pin-msg"), ""); show($("issue-msg"), "");
@@ -461,6 +485,17 @@
   }
   $("scan-go").addEventListener("click", startScan);
   $("scan-cancel").addEventListener("click", stopScan);
+
+  /* Boot: resume a still-fresh staff session so repeat scans skip the PIN.
+     If the session has lapsed but we arrived from a scan, prompt for the PIN. */
+  (function () {
+    var s = loadStaff();
+    if (s && s.pin && (Date.now() - (s.ts || 0) < SESSION_MS)) {
+      pin = s.pin; enterStaff(s.name);
+    } else if (pendingCode) {
+      show($("pin-msg"), "Enter your PIN to view the scanned card.", "");
+    }
+  })();
 </script>
 </body>
 </html>

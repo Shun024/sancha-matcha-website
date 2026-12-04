@@ -536,17 +536,26 @@
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
 
   /* ---- gift card arriving via a scanned QR (?gc=CODE) ----------------------
-   * The gift-card QR links here; pre-apply the code so it's ready at checkout. */
+   * The gift-card QR links here. A STAFF till device (signed in before, flagged
+   * in localStorage) is sent straight to the redemption page with the code; a
+   * customer's phone stays on the shop with the code pre-applied at checkout. */
   (function () {
     try {
       var gc = (location.search.match(/[?&]gc=([^&#]+)/) || [])[1];
       if (!gc) return;
-      gc = decodeURIComponent(gc).trim().toUpperCase();
+      gc = decodeURIComponent(gc).trim();
       if (!gc) return;
-      appliedCode = gc;
-      var inp = el("cart-code"); if (inp) inp.value = gc;
+      var isStaff = false;
+      try { isStaff = !!JSON.parse(localStorage.getItem("sancha_staff") || "null"); } catch (e) {}
+      if (isStaff) {
+        var base = location.pathname.replace(/[^/]*$/, "");   // this dir → /gift-redeem/
+        location.replace(base + "gift-redeem/?code=" + encodeURIComponent(gc));
+        return;
+      }
+      appliedCode = gc.toUpperCase();
+      var inp = el("cart-code"); if (inp) inp.value = appliedCode;
       var msg = el("cart-code-msg");
-      if (msg) { msg.className = "cart-code-msg ok"; msg.textContent = "Gift card " + gc + " added — your balance applies at checkout."; }
+      if (msg) { msg.className = "cart-code-msg ok"; msg.textContent = "Gift card " + appliedCode + " added — your balance applies at checkout."; }
     } catch (e) { /* ignore */ }
   })();
 
