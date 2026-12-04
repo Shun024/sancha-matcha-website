@@ -136,11 +136,20 @@
 
   function showErr(msg, btn){ var e=document.querySelector('.file-err'); if(!e){ e=document.createElement('p'); e.className='file-err'; fileList.parentNode.insertBefore(e, fileList.nextSibling); } e.textContent=msg; if(btn){btn.textContent='Submit return request';btn.disabled=false;} }
 
+  // Email check: stricter format + typo nudge (self-contained; this page has no site-app.js).
+  var R_DOMAINS=["gmail.com","googlemail.com","yahoo.com","yahoo.co.uk","hotmail.com","hotmail.co.uk","outlook.com","live.com","icloud.com","me.com","aol.com","btinternet.com","sky.com"];
+  var R_EMAIL_RE=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  function rLev(a,b){var m=a.length,n=b.length,d=[],i,j;for(i=0;i<=m;i++)d[i]=[i];for(j=0;j<=n;j++)d[0][j]=j;for(i=1;i<=m;i++)for(j=1;j<=n;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a.charAt(i-1)===b.charAt(j-1)?0:1));return d[m][n];}
+  function rSuggest(email){var at=email.lastIndexOf("@");if(at<1)return null;var dom=email.slice(at+1).toLowerCase();if(!dom||R_DOMAINS.indexOf(dom)>-1)return null;var best=null,bd=99;R_DOMAINS.forEach(function(d){var x=rLev(dom,d);if(x<bd){bd=x;best=d;}});return(best&&bd>0&&bd<=2)?email.slice(0,at+1)+best:null;}
+  function rEmailCheck(el){if(!el)return true;el.setCustomValidity("");var v=(el.value||"").trim();if(!R_EMAIL_RE.test(v)){el.setCustomValidity("Please enter a valid email address.");el.reportValidity();return false;}var s=rSuggest(v);if(s&&el._ok!==v.toLowerCase()){el._ok=v.toLowerCase();el.setCustomValidity("Did you mean "+s+"? If "+v+" is right, press the button again.");el.reportValidity();return false;}return true;}
+
   function handleReturn(e){
     e.preventDefault();
     var f=e.target;
     if(f.elements['company_hp'] && f.elements['company_hp'].value){return false;}   // honeypot
+    var rEmailEl=f.elements['Email']; if(rEmailEl) rEmailEl.setCustomValidity("");
     if(!f.checkValidity()){ f.reportValidity(); return false; }
+    if(!rEmailCheck(rEmailEl)) return false;
     var btn=f.querySelector('button[type="submit"]'), msg=f.querySelector('.form-msg');
     var old=document.querySelector('.file-err'); if(old) old.remove();
 

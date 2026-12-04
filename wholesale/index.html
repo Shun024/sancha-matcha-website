@@ -58,7 +58,21 @@
         <label class="wf-field"><span class="wf-q">Your name</span><input type="text" name="Your name" required></label>
         <label class="wf-field"><span class="wf-q">Business name</span><input type="text" name="Business name" required></label>
         <label class="wf-field"><span class="wf-q">Email</span><input type="email" name="Email" required></label>
-        <label class="wf-field"><span class="wf-q">Phone</span><input type="tel" name="Phone" required></label>
+        <label class="wf-field"><span class="wf-q">Phone</span>
+          <span style="display:flex;gap:8px">
+            <select id="ws-phone-code" aria-label="Country dialling code" required style="flex:0 0 auto;width:auto">
+              <option value="+44" selected>+44</option>
+              <option value="+353">+353</option>
+              <option value="+1">+1</option>
+              <option value="+33">+33</option>
+              <option value="+49">+49</option>
+              <option value="+34">+34</option>
+              <option value="+39">+39</option>
+              <option value="+31">+31</option>
+              <option value="+61">+61</option>
+            </select>
+            <input type="tel" name="Phone" inputmode="tel" placeholder="7123 456789" required style="flex:1 1 auto">
+          </span></label>
         <label class="wf-field"><span class="wf-q">Business type</span><select name="Business type" required><option value="">Select…</option><option>Café</option><option>Restaurant</option><option>Retailer</option><option>Distributor</option><option>Other</option></select></label>
         <label class="wf-field"><span class="wf-q">Estimated monthly volume</span><input type="text" name="Estimated monthly volume" placeholder="e.g. 2–5 kg" required></label>
         <label class="wf-field"><span class="wf-q">Message</span><textarea name="Message" rows="3" placeholder="Anything else we should know?" required></textarea></label>

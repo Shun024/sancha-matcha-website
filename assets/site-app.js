@@ -42,9 +42,19 @@
   // the field's native validation bubble; self-contained so it works everywhere.
   var WS_DOMAINS=["gmail.com","googlemail.com","yahoo.com","yahoo.co.uk","hotmail.com","hotmail.co.uk","outlook.com","live.com","icloud.com","me.com","aol.com","btinternet.com","sky.com"];
   var WS_EMAIL_RE=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-  var _wsEmailOk="";
   function wsLev(a,b){var m=a.length,n=b.length,d=[],i,j;for(i=0;i<=m;i++)d[i]=[i];for(j=0;j<=n;j++)d[0][j]=j;for(i=1;i<=m;i++)for(j=1;j<=n;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a.charAt(i-1)===b.charAt(j-1)?0:1));return d[m][n];}
   function wsSuggestEmail(email){var at=email.lastIndexOf("@");if(at<1)return null;var dom=email.slice(at+1).toLowerCase();if(!dom||WS_DOMAINS.indexOf(dom)>-1)return null;var best=null,bd=99;WS_DOMAINS.forEach(function(d){var x=wsLev(dom,d);if(x<bd){bd=x;best=d;}});return(best&&bd>0&&bd<=2)?email.slice(0,at+1)+best:null;}
+  // Stricter email check + typo nudge on an email field; shows the field's native
+  // bubble and returns false to block. Used by the wholesale + contact forms.
+  function wsEmailCheck(el){
+    if(!el) return true;
+    el.setCustomValidity("");
+    var v=(el.value||"").trim();
+    if(!WS_EMAIL_RE.test(v)){ el.setCustomValidity("Please enter a valid email address."); el.reportValidity(); return false; }
+    var s=wsSuggestEmail(v);
+    if(s && el._wsOk!==v.toLowerCase()){ el._wsOk=v.toLowerCase(); el.setCustomValidity("Did you mean "+s+"? If "+v+" is right, press the button again."); el.reportValidity(); return false; }
+    return true;
+  }
 
   function handleWholesale(e){
     e.preventDefault();
@@ -53,12 +63,7 @@
     var emailEl=f.elements['Email'];
     if(emailEl) emailEl.setCustomValidity("");   // reset before the native check
     if(!f.checkValidity()){ f.reportValidity(); return false; }
-    if(emailEl){
-      var wsEmail=(emailEl.value||"").trim();
-      if(!WS_EMAIL_RE.test(wsEmail)){ emailEl.setCustomValidity("Please enter a valid email address."); emailEl.reportValidity(); return false; }
-      var wsSug=wsSuggestEmail(wsEmail);
-      if(wsSug && _wsEmailOk!==wsEmail.toLowerCase()){ _wsEmailOk=wsEmail.toLowerCase(); emailEl.setCustomValidity("Did you mean "+wsSug+"? If "+wsEmail+" is right, press Send enquiry again."); emailEl.reportValidity(); return false; }
-    }
+    if(!wsEmailCheck(emailEl)) return false;
     var btn=f.querySelector('button[type="submit"]');
     var done=function(){ f.reset(); if(btn){btn.textContent='Enquiry sent ✓';btn.disabled=true;} };
     if(FORM_ENDPOINT){
@@ -70,6 +75,9 @@
         if(!el.value) return;
         data.append(el.name, el.value);
       });
+      // Phone is split into a dialling-code select (+44…) + number; store one value.
+      var pcEl=f.querySelector('#ws-phone-code'), phEl=f.elements['Phone'];
+      if(pcEl && phEl && phEl.value){ data.set('Phone', (pcEl.value+' '+phEl.value.trim()).trim()); }
       data.append('source','wholesale-enquiry');
       fetch(FORM_ENDPOINT,{method:'POST',mode:'no-cors',
             headers:{'Content-Type':'application/x-www-form-urlencoded'},body:data})
@@ -89,7 +97,10 @@
     e.preventDefault();
     var f=e.target;
     if(f.elements['company_hp'] && f.elements['company_hp'].value){return false;}   // honeypot
+    var emailEl=f.elements['Email'];
+    if(emailEl) emailEl.setCustomValidity("");
     if(!f.checkValidity()){ f.reportValidity(); return false; }
+    if(!wsEmailCheck(emailEl)) return false;
     var btn=f.querySelector('button[type="submit"]'), msg=f.querySelector('.form-msg');
     var done=function(){ f.reset(); if(btn){btn.style.display='none';} if(msg){msg.hidden=false;msg.textContent=okText;} };
     if(FORM_ENDPOINT){
