@@ -375,14 +375,32 @@ function issueGiftCardsFor_(pending, reference) {
   });
 }
 
+// Fetch a QR PNG for `text` from a free, keyless generator; returns a Blob (named
+// for inlining) or null on any failure, so a gift email never fails over the QR.
+function qrBlob_(text) {
+  try {
+    var resp = UrlFetchApp.fetch('https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=8&data=' +
+      encodeURIComponent(text), { muteHttpExceptions: true });
+    return resp.getResponseCode() === 200 ? resp.getBlob().setName('giftqr.png') : null;
+  } catch (e) { console.error('QR generation failed: ' + e); return null; }
+}
+
 function sendGiftCard_(code, g, buyer) {
   var amount = gbp_(g.price);
+  var qr = qrBlob_(code);                       // inline QR of the code (null if it fails)
+  var qrImg = qr ? ('<p style="margin:16px 0 0;text-align:center;"><img src="cid:giftqr" alt="Gift card QR code" ' +
+    'width="150" height="150" style="display:inline-block;border:0;background:#fff;padding:8px;border-radius:12px;"></p>' +
+    '<p style="margin:6px 0 0;text-align:center;color:' + C_STONE + ';font-size:12px;">Show this QR in store to redeem</p>') : '';
+  function opt_(html) {
+    var o = { name: FROM_NAME, replyTo: REPLY_TO, htmlBody: brandEmail_(html) };
+    if (qr) o.inlineImages = { giftqr: qr.copyBlob() };   // fresh copy per email
+    return Object.assign(o, fromOpt_());
+  }
   // To the recipient (the gift itself), when a recipient email was given.
   if (g.recipientEmail) {
     GmailApp.sendEmail(g.recipientEmail, 'You\'ve received a SANcha gift card',
       giftText_(code, amount, buyer.name, g.buyerMessage),
-      Object.assign({ name: FROM_NAME, replyTo: REPLY_TO,
-        htmlBody: brandEmail_(giftInner_(code, amount, g.recipientName, buyer.name, g.buyerMessage)) }, fromOpt_()));
+      opt_(giftInner_(code, amount, g.recipientName, buyer.name, g.buyerMessage, null, qrImg)));
   }
   // To the buyer (purchase confirmation + the code, in case they're self-gifting
   // or the recipient address bounces).
@@ -392,24 +410,24 @@ function sendGiftCard_(code, g, buyer) {
     GmailApp.sendEmail(buyer.email, 'Your SANcha gift card purchase',
       'Thank you for your SANcha gift card purchase (' + amount + ').\nCode: ' + code +
         (g.recipientEmail ? ('\nSent to ' + (g.recipientName || g.recipientEmail)) : '') + '\n\n' + SITE_URL,
-      Object.assign({ name: FROM_NAME, replyTo: REPLY_TO,
-        htmlBody: brandEmail_(giftInner_(code, amount, buyer.name, buyer.name, '', note)) }, fromOpt_()));
+      opt_(giftInner_(code, amount, buyer.name, buyer.name, '', note, qrImg)));
   }
 }
 
 // Branded inner HTML for a gift-card email: headline, amount, code box, optional
-// message, redeem note, CTA.
-function giftInner_(code, amount, toName, fromName, message, overrideNote) {
+// message, QR, redeem note, CTA.
+function giftInner_(code, amount, toName, fromName, message, overrideNote, qrImg) {
   return '' +
     '<h1 style="margin:0 0 6px;color:' + C_GREEN + ';font-size:24px;font-weight:normal;">A SANcha gift card</h1>' +
     '<p style="margin:0 0 4px;color:' + C_MAROON + ';font-size:13px;letter-spacing:.08em;text-transform:uppercase;">Worth ' + amount + '</p>' +
     '<p style="margin:16px 0 0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;">' +
       (fromName ? ('A gift' + (toName ? ' for ' + escHtml_(toName) : '') + ' from ' + escHtml_(fromName) + '.') : 'Enjoy your SANcha gift card.') + '</p>' +
     (message ? '<p style="margin:12px 0 0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;font-style:italic;">&ldquo;' + escHtml_(message) + '&rdquo;</p>' : '') +
-    '<p style="margin:18px 0;text-align:center;"><span style="display:inline-block;background:' + C_CREAM +
+    '<p style="margin:18px 0 0;text-align:center;"><span style="display:inline-block;background:' + C_CREAM +
       ';border:1px dashed ' + C_STONE + ';border-radius:10px;padding:14px 22px;color:' + C_GREEN +
       ';font-size:20px;letter-spacing:.06em;font-weight:bold;">' + escHtml_(code) + '</span></p>' +
-    '<p style="margin:0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;">' +
+    (qrImg || '') +
+    '<p style="margin:18px 0 0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;">' +
       (overrideNote || 'Enter this code at checkout to spend it — online or in store. You can use it across several orders until the balance runs out.') + '</p>' +
     ctaButton_(SITE_URL + '#tins', 'Shop the matcha');
 }
