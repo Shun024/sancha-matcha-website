@@ -74,6 +74,10 @@
   }
   function count() { return getCart().reduce(function (t, x) { return t + x.qty; }, 0); }
   function total() { return getCart().reduce(function (t, x) { return t + x.price * x.qty; }, 0); }
+  // Subtotal of shippable goods only. Gift cards are digital (emailed), so their
+  // value never counts towards the free-shipping threshold — mirrors the backend,
+  // which charges shipping on the `physical` subtotal, not the gift-inclusive one.
+  function physicalTotal() { return getCart().reduce(function (t, x) { return x.gift ? t : t + x.price * x.qty; }, 0); }
   function money(n) { return "£" + (Number(n) || 0).toFixed(2); }
 
   /* ---- helpers ------------------------------------------------------------ */
@@ -162,7 +166,7 @@
     if (!getCart().length) { bar.hidden = true; return; }
     if (!cartHasPhysical()) { bar.hidden = true; return; }   // gift-only: nothing ships
     bar.hidden = false;
-    var sub = total(), remaining = SHIP_FREE_OVER - sub;
+    var sub = physicalTotal(), remaining = SHIP_FREE_OVER - sub;
     var pct = Math.max(0, Math.min(100, Math.round(sub / SHIP_FREE_OVER * 100)));
     bar.innerHTML =
       '<div class="ship-bar-msg">' + (remaining > 0
@@ -179,7 +183,7 @@
     var physical = cartHasPhysical();
     var hasServer = res && res.subtotal != null;
     var sub   = hasServer ? res.subtotal : total();
-    var shipN = hasServer ? (res.shipping || 0) : (physical ? estShipping(sub) : 0);
+    var shipN = hasServer ? (res.shipping || 0) : (physical ? estShipping(physicalTotal()) : 0);
     var tot   = hasServer ? res.amount : (sub + shipN);
     var shipTxt = shipN ? money(shipN) : "Free";
     var change = '<button type="button" class="rev-change" data-back="details">Change</button>';
