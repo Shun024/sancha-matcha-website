@@ -83,6 +83,8 @@
   form.redeem button.file-rm{background:none;border:0;color:#9a9a90;font-size:22px;line-height:1;cursor:pointer;padding:0 6px;margin:0;min-width:auto;border-radius:0;letter-spacing:0;text-transform:none}
   form.redeem button.file-rm:hover{color:#9a3024;background:none}
   .form-err{font-size:14px;color:#9a3024;margin:-4px 0 0}
+  form.redeem button.email-fix{display:inline;background:none;border:0;border-bottom:1px solid var(--maroon);color:var(--maroon);font-family:'Bitter',serif;font-size:14px;letter-spacing:0;text-transform:none;padding:0 0 1px;margin:0;min-width:auto;border-radius:0}
+  form.redeem button.email-fix:hover{background:none;color:var(--forest)}
   form.redeem button{margin-top:8px;background:var(--matcha-deep);color:var(--cream);border:0;border-radius:40px;padding:15px 20px;font-family:'Bitter',serif;font-size:12px;letter-spacing:.16em;text-transform:uppercase;cursor:pointer;transition:.3s}
   form.redeem button:hover{background:var(--forest)}
   form.redeem button:disabled{opacity:.6;cursor:default}
@@ -172,11 +174,29 @@
     });
   }
 
-  function showErr(msg, btn){
+  function errEl(){
     var e=document.querySelector('.form-err');
     if(!e){ e=document.createElement('p'); e.className='form-err'; fileList.parentNode.insertBefore(e, fileList.nextSibling); }
-    e.textContent=msg; if(btn){btn.textContent='Submit for your free tin';btn.disabled=false;}
+    return e;
   }
+  function showErr(msg, btn){ errEl().textContent=msg; if(btn){btn.textContent='Submit for your free tin';btn.disabled=false;} }
+  function showErrHtml(html, btn){ errEl().innerHTML=html; if(btn){btn.textContent='Submit for your free tin';btn.disabled=false;} }
+
+  // Soft "did you mean gmail.com?" nudge — mirrors the site forms (checkout.js).
+  var COMMON_DOMAINS=["gmail.com","googlemail.com","yahoo.com","yahoo.co.uk","hotmail.com",
+    "hotmail.co.uk","outlook.com","live.com","icloud.com","me.com","aol.com","btinternet.com","sky.com"];
+  var _emailConfirmed="";   // email the customer kept despite a typo nudge (2nd press accepts)
+  function lev(a,b){ var m=a.length,n=b.length,i,j,d=[]; for(i=0;i<=m;i++)d[i]=[i]; for(j=0;j<=n;j++)d[0][j]=j;
+    for(i=1;i<=m;i++)for(j=1;j<=n;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a.charAt(i-1)===b.charAt(j-1)?0:1)); return d[m][n]; }
+  function suggestEmail(email){ var at=email.lastIndexOf("@"); if(at<1)return null;
+    var dom=email.slice(at+1).toLowerCase(); if(!dom||COMMON_DOMAINS.indexOf(dom)>-1)return null;
+    var best=null,bestD=99; COMMON_DOMAINS.forEach(function(d){var dist=lev(dom,d); if(dist<bestD){bestD=dist;best=d;}});
+    return (best&&bestD>0&&bestD<=2)?email.slice(0,at+1)+best:null; }
+  // Click the suggested address to accept it.
+  document.addEventListener('click',function(e){
+    var b=e.target&&e.target.closest?e.target.closest('.email-fix'):null;
+    if(b){ document.getElementById('r-email').value=b.getAttribute('data-email'); var er=document.querySelector('.form-err'); if(er)er.remove(); }
+  });
 
   function handleRedeem(e){
     e.preventDefault();
@@ -188,6 +208,23 @@
 
     var email=(document.getElementById('r-email').value||'').trim();
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)){ showErr('Please enter a valid email address — that’s where your free-tin code will be sent.'); return false; }
+
+    // Card serial: normalise (uppercase, re-insert dashes for a run-on paste) then
+    // check it matches the printed format SAN-XXXX-XXXX before submitting.
+    var serialEl=document.getElementById('r-serial');
+    var serial=(serialEl.value||'').toUpperCase().replace(/\s+/g,'');
+    var bare=serial.replace(/-/g,'');
+    if(/^SAN[A-Z0-9]{8}$/.test(bare)){ serial=bare.slice(0,3)+'-'+bare.slice(3,7)+'-'+bare.slice(7,11); }
+    serialEl.value=serial;   // submit the canonical form (matches the Loyalty Serials tab)
+    if(!/^SAN-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(serial)){ showErr('That doesn’t look like a valid card serial — it should read like SAN-7F3K-2QX9, exactly as printed on your card.'); return false; }
+
+    // Soft nudge for a likely mistyped email domain (e.g. gmial.com → gmail.com).
+    var sug=suggestEmail(email);
+    if(sug && _emailConfirmed!==email.toLowerCase()){
+      _emailConfirmed=email.toLowerCase();   // 2nd submit with the same address accepts it as-is
+      showErrHtml('Did you mean <button type="button" class="email-fix" data-email="'+sug.replace(/"/g,'&quot;')+'">'+sug+'</button>? If your address is correct, just press “Submit for your free tin” again.');
+      return false;
+    }
 
     var files = picked;
     if(!files.length){ showErr('Please add a photo of your completed loyalty card.'); return false; }
