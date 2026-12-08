@@ -53,11 +53,11 @@ function getSS_()    { var id = cfg_('SHEET_ID'); return id ? SpreadsheetApp.ope
 function json_(obj)  { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
 
 // Version marker — open the web app's /exec URL in a browser to confirm THIS code
-// is the DEPLOYED version. If you see this text (with "v3" + in-store free tin),
+// is the DEPLOYED version. If you see this text (with "v4" + checkCode),
 // the latest code is live. If not, redeploy: Deploy ▸ Manage deployments ▸ New version.
 function doGet() {
   return ContentService.createTextOutput(
-    'SANcha checkout backend v3 — actions: createCheckout, finalizeOrder, placeFreeOrder, ' +
+    'SANcha checkout backend v4 — actions: createCheckout, checkCode, finalizeOrder, placeFreeOrder, ' +
     'staffLogin, lookupGift, redeemGift (gift cards + in-store free-tin vouchers), issueGift ' +
     '(sell a gift card at the till), notifyMe. If you can read this, the latest code is deployed.');
 }
@@ -67,6 +67,7 @@ function doPost(e) {
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     switch (req.action) {
       case 'createCheckout': return json_(createCheckout_(req));
+      case 'checkCode':      return json_(checkCode_(req));
       case 'finalizeOrder':  return json_(finalizeOrder_(req));
       case 'placeFreeOrder': return json_(placeFreeOrder_(req));
       case 'staffLogin':     return json_(staffLogin_(req));
@@ -88,31 +89,9 @@ function createCheckout_(req) {
   var cart = req.cart || [];
   if (!cart.length) throw new Error('empty cart');
 
-  var products = loadProducts_();
-  var lines = [], subtotal = 0, physical = 0;
-  cart.forEach(function (item) {
-    if (isGiftItem_(item)) {
-      var amt = round2_(Number(item.giftAmount) || 0);
-      if (amt < GIFT_MIN || amt > GIFT_MAX)
-        throw new Error('Gift card amount must be between ' + gbp_(GIFT_MIN) + ' and ' + gbp_(GIFT_MAX) + '.');
-      subtotal += amt;
-      lines.push({ gift: true, name: 'Gift card', qty: 1, price: amt,
-        recipientName: String(item.recipientName || '').trim(),
-        recipientEmail: String(item.recipientEmail || '').trim(),
-        buyerMessage: String(item.message || '').trim() });
-      return;
-    }
-    var p = products[normKey_(item.id || item.name)];
-    if (!p) throw new Error('unknown product: ' + (item.id || item.name));
-    var qty = Math.max(1, parseInt(item.qty, 10) || 1);
-    if (p.stock != null && qty > p.stock) throw new Error('out of stock: ' + p.name);
-    subtotal  += p.price * qty;
-    physical  += p.price * qty;
-    lines.push({ key: p.key, name: p.name, qty: qty, price: p.price });
-  });
-  // Gift cards are digital (emailed) — they never add to `physical`, so they don't
-  // unlock free delivery; and an order with no physical goods (gift-only) ships for £0.
-  var shipping = physical > 0 ? shipping_(physical) : 0;
+  var priced   = priceCart_(cart);
+  var lines    = priced.lines, subtotal = priced.subtotal, physical = priced.physical;
+  var shipping = orderShipping_(physical);
   var total    = round2_(subtotal + shipping);
 
   // Optional redemption code (gift card / loyalty voucher). Discount is computed
@@ -156,6 +135,63 @@ function createCheckout_(req) {
     discount: round2_(discount), discountLabel: redemption ? redemption.label : '',
     amount: total, currency: CURRENCY
   };
+}
+
+/* Price a cart against the sheet: re-validates every line (price + stock) and
+ * returns { lines, subtotal, physical }. Shared by createCheckout_ and checkCode_
+ * so the basket's code check and the real checkout always agree. */
+function priceCart_(cart) {
+  var products = loadProducts_();
+  var lines = [], subtotal = 0, physical = 0;
+  cart.forEach(function (item) {
+    if (isGiftItem_(item)) {
+      var amt = round2_(Number(item.giftAmount) || 0);
+      if (amt < GIFT_MIN || amt > GIFT_MAX)
+        throw new Error('Gift card amount must be between ' + gbp_(GIFT_MIN) + ' and ' + gbp_(GIFT_MAX) + '.');
+      subtotal += amt;
+      lines.push({ gift: true, name: 'Gift card', qty: 1, price: amt,
+        recipientName: String(item.recipientName || '').trim(),
+        recipientEmail: String(item.recipientEmail || '').trim(),
+        buyerMessage: String(item.message || '').trim() });
+      return;
+    }
+    var p = products[normKey_(item.id || item.name)];
+    if (!p) throw new Error('unknown product: ' + (item.id || item.name));
+    var qty = Math.max(1, parseInt(item.qty, 10) || 1);
+    if (p.stock != null && qty > p.stock) throw new Error('out of stock: ' + p.name);
+    subtotal  += p.price * qty;
+    physical  += p.price * qty;
+    lines.push({ key: p.key, name: p.name, qty: qty, price: p.price });
+  });
+  return { lines: lines, subtotal: subtotal, physical: physical };
+}
+
+// Gift cards are digital (emailed) — they never add to `physical`, so they don't
+// unlock free delivery; and an order with no physical goods (gift-only) ships for £0.
+function orderShipping_(physical) { return physical > 0 ? shipping_(physical) : 0; }
+
+/* Basket "Apply" button: validate a gift-card / free-tin code against the current
+ * cart WITHOUT charging or consuming anything, so the shopper sees straight away
+ * whether it works (and how much it takes off). createCheckout_ re-checks it at
+ * payment anyway, so this is purely for feedback. */
+function checkCode_(req) {
+  var cart = req.cart || [];
+  if (!cart.length) return { error: 'Add something to your basket first.' };
+  var priced = priceCart_(cart);
+  var shipping = orderShipping_(priced.physical);
+  var r;
+  try { r = applyCode_(req.code, priced.lines, priced.subtotal, shipping); }
+  catch (err) { return { error: String(err && err.message || err) }; }
+  if (!r) return { error: 'Enter a code.' };
+  var out = { ok: true, code: r.code, type: r.type, label: r.label, discount: round2_(r.discount),
+              total: round2_(Math.max(0, priced.subtotal + shipping - r.discount)) };
+  if (r.type === 'gift') {
+    var g = findGiftCard_(r.code);
+    if (g) out.balance = round2_(Number(g.balance) || 0);
+  } else if (r.type === 'voucher') {
+    out.freeTin = FREE_TIN_PRODUCT;
+  }
+  return out;
 }
 
 /* UK delivery charge for a given subtotal. Free by default until the client

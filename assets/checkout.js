@@ -27,7 +27,7 @@
   /* ---- cart state (persisted) --------------------------------------------- */
   var CART_KEY = "sancha_cart";
   function getCart()  { try { return JSON.parse(localStorage.getItem(CART_KEY)) || []; } catch (_) { return []; } }
-  function saveCart(c){ localStorage.setItem(CART_KEY, JSON.stringify(c)); renderCount(); renderDrawer(); }
+  function saveCart(c){ localStorage.setItem(CART_KEY, JSON.stringify(c)); renderCount(); renderDrawer(); recheckCodeSoon(); }
   function find(c, id){ for (var i = 0; i < c.length; i++) if (c[i].id === id) return c[i]; return null; }
   function add(id, name, price, image) {
     var c = getCart(), r = find(c, id);
@@ -299,18 +299,77 @@
     return d[m][n];
   }
 
-  // A gift-card / loyalty-voucher code the shopper applied in the basket. Sent to
-  // the server, which validates it and prices the discount (never trusted here).
-  var appliedCode = "";
+  // A gift-card / loyalty-voucher code the shopper applied in the basket. It's
+  // validated against the basket THE MOMENT they press Apply (backend checkCode —
+  // read-only, nothing is charged or used up), so a bad code is flagged right there
+  // instead of on the "Review your order" step. createCheckout re-checks it at
+  // payment anyway (the server is always authoritative).
+  //   appliedCode = a code that passed the check (sent with createCheckout)
+  //   _codeTried  = the last code entered, valid or not — re-checked whenever the
+  //                 basket changes (e.g. adding the IKI tin a free-tin code needs,
+  //                 or removing it again)
+  var appliedCode = "", _codeTried = "", _codeSeq = 0, _codeTimer = null;
+  function codeMsg(text, cls) {
+    var msg = el("cart-code-msg"); if (!msg) return;
+    msg.hidden = !text;
+    msg.className = "cart-code-msg" + (cls ? " " + cls : "");
+    msg.textContent = text || "";
+  }
+  function describeCode(res) {
+    if (res.type === "voucher")
+      return "Free tin applied — 1 " + (res.freeTin || "tin") + " free (−" + money(res.discount) + ").";
+    var left = res.balance != null ? Math.max(0, res.balance - res.discount) : null;
+    return "Gift card applied — −" + money(res.discount) + " off this order" +
+      (left ? " (" + money(left) + " stays on the card)." : ".");
+  }
+  function checkCode(code) {
+    _codeTried = code;
+    var btn = el("cart-code-apply"), seq = ++_codeSeq;
+    if (!getCart().length) { codeMsg("Code saved — it'll be checked when you add something to your basket.", "ok"); return; }
+    if (btn) btn.disabled = true;
+    codeMsg("Checking your code…", "");
+    function done() { if (btn && seq === _codeSeq) btn.disabled = false; }
+    post({ action: "checkCode", cart: getCart(), code: code })
+      .then(function (res) {
+        if (seq !== _codeSeq) return;   // a newer check superseded this one
+        if (res && res.ok) {
+          appliedCode = res.code;
+          var inp = el("cart-code"); if (inp) inp.value = res.code;
+          codeMsg(describeCode(res), "ok");
+        } else if (res && /unknown action/i.test(res.error || "")) {
+          // Backend not yet redeployed with checkCode — fall back to checking at payment.
+          appliedCode = code;
+          codeMsg("Code added — your discount is applied at payment.", "ok");
+        } else {
+          appliedCode = "";
+          codeMsg(String((res && res.error) || "That code couldn't be applied.").replace(/^Error:\s*/, ""), "err");
+        }
+        done();
+      })
+      .catch(function () {
+        if (seq !== _codeSeq) return;
+        appliedCode = code;   // network hiccup: keep it; createCheckout validates at payment
+        codeMsg("Couldn't check the code just now — it'll be checked again at payment.", "");
+        done();
+      });
+  }
   function applyCodeFromInput() {
-    var inp = el("cart-code"), msg = el("cart-code-msg");
-    appliedCode = (inp && inp.value || "").trim();
-    if (!msg) return;
-    msg.hidden = false;
-    msg.className = "cart-code-msg" + (appliedCode ? " ok" : "");
-    msg.textContent = appliedCode
-      ? "Code added — your discount is applied at payment."
-      : "Enter a code above.";
+    var inp = el("cart-code");
+    var code = (inp && inp.value || "").trim().toUpperCase();
+    if (!code) {
+      var had = appliedCode;
+      appliedCode = ""; _codeTried = ""; _codeSeq++;
+      codeMsg(had ? "Code removed." : "Enter a code above.", "");
+      return;
+    }
+    checkCode(code);
+  }
+  // Basket changed → re-check the code against the new contents (debounced so a
+  // few quick +/− taps make one call).
+  function recheckCodeSoon() {
+    if (!_codeTried) return;
+    clearTimeout(_codeTimer);
+    _codeTimer = setTimeout(function () { if (_codeTried) checkCode(_codeTried); }, 500);
   }
 
   var _lastCustomer = null;   // kept so a declined payment can retry with a fresh checkout
@@ -537,7 +596,10 @@
     var rm = t.getAttribute("data-rm"); if (rm) { remove(rm); return; }
   });
   document.addEventListener("submit", function (e) { if (e.target && e.target.id === "details-form") submitDetails(e); });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") close();
+    if (e.key === "Enter" && e.target && e.target.id === "cart-code") { e.preventDefault(); applyCodeFromInput(); }
+  });
 
   /* ---- gift card arriving via a scanned QR (?gc=CODE) ----------------------
    * The gift-card QR links here. A STAFF till device (signed in before, flagged
@@ -556,15 +618,9 @@
         location.replace(base + "gift-redeem/?code=" + encodeURIComponent(gc));
         return;
       }
-      appliedCode = gc.toUpperCase();
-      var inp = el("cart-code"); if (inp) inp.value = appliedCode;
-      var msg = el("cart-code-msg");
-      if (msg) {
-        msg.className = "cart-code-msg ok";
-        msg.textContent = /^SANCHA-TIN-/.test(appliedCode)
-          ? "Free-tin code " + appliedCode + " added — add an IKI tin and it's free at checkout."
-          : "Gift card " + appliedCode + " added — your balance applies at checkout.";
-      }
+      gc = gc.toUpperCase();
+      var inp = el("cart-code"); if (inp) inp.value = gc;
+      checkCode(gc);   // validated against the basket now (or once items are added)
     } catch (e) { /* ignore */ }
   })();
 
