@@ -486,11 +486,11 @@ function staffGift_(req, doRedeem) {
 }
 
 // In-store redemption of a loyalty free-tin voucher. There is no balance: the code
-// is either Unused (redeemable) or already used. Redeeming just marks it Redeemed +
-// logs it for audit — staff ring the free tin up on SumUp as a £0 sale, so stock
-// is handled by the normal in-store stock sync (not decremented here, to avoid a
-// double count). The same code can also be used online; the shared Status column
-// enforces single use across both channels.
+// is either Unused (redeemable) or already used. Redeeming marks it Redeemed, logs
+// it for audit, and deducts the free tin from stock here — a free tin given away in
+// store never goes through SumUp (a genuine £0 sale isn't recorded), so the normal
+// in-store stock sync can't see it. The same code can also be used online; the
+// shared Status column enforces single use across both channels.
 function staffVoucher_(v, who, doRedeem, req) {
   var status = String(v.status || 'Unused').trim();
   var used = status.toLowerCase() !== 'unused';
@@ -503,6 +503,14 @@ function staffVoucher_(v, who, doRedeem, req) {
   if (v.iStatus > -1) vsh.getRange(v.row, v.iStatus + 1).setValue('Redeemed');
   stampByHeader_(vsh, v.row, { redeemed: new Date(), orderref: 'In-store' });
   logGiftRedemption_(v.code, 0, 0, 'In-store', who, String(req.note || '').trim());
+  // Deduct the free tin (FREE_TIN_PRODUCT, e.g. IKI) from the sheet. Best-effort: a
+  // stock hiccup must never fail a redemption the staff member has already made.
+  try {
+    if (FREE_TIN_MODE === 'product') {
+      var fp = loadProducts_()[normKey_(FREE_TIN_PRODUCT)];
+      if (fp && fp.stock != null && fp.stockCol) decrementStock_([{ key: fp.key, name: fp.name, qty: 1 }]);
+    }
+  } catch (stkErr) { console.error('free-tin stock decrement failed: ' + stkErr); }
   return { ok: true, kind: 'voucher', staff: who, code: v.code, status: 'Redeemed',
            used: true, freeTin: FREE_TIN_PRODUCT, history: giftHistory_(v.code) };
 }
