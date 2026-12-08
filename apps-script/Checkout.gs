@@ -1079,6 +1079,16 @@ function sendLoyaltyCode_(email, name, code) {
     Object.assign(opts, fromOpt_()));
 }
 
+/* TEST — Run ▸ testLoyaltyEmail to send YOURSELF a sample free-tin email (dummy
+ * code, nothing written to the sheet) and log whether the QR image was generated. */
+function testLoyaltyEmail() {
+  var me = Session.getActiveUser().getEmail();
+  var qr = qrBlob_(giftQrTarget_('SANCHA-TIN-TEST-TEST'));
+  Logger.log('QR generated: ' + (qr ? 'YES (' + qr.getBytes().length + ' bytes)' : 'NO — QR service unreachable'));
+  sendLoyaltyCode_(me, 'Test', 'SANCHA-TIN-TEST-TEST');
+  Logger.log('Sample free-tin email sent to ' + me);
+}
+
 /* Run ONCE from the editor (Run ▸ installTriggers) to create the onEdit trigger
  * and authorize it. Safe to re-run — clears any previous copy first. */
 function installTriggers() {
