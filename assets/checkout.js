@@ -559,7 +559,12 @@
       appliedCode = gc.toUpperCase();
       var inp = el("cart-code"); if (inp) inp.value = appliedCode;
       var msg = el("cart-code-msg");
-      if (msg) { msg.className = "cart-code-msg ok"; msg.textContent = "Gift card " + appliedCode + " added — your balance applies at checkout."; }
+      if (msg) {
+        msg.className = "cart-code-msg ok";
+        msg.textContent = /^SANCHA-TIN-/.test(appliedCode)
+          ? "Free-tin code " + appliedCode + " added — add an IKI tin and it's free at checkout."
+          : "Gift card " + appliedCode + " added — your balance applies at checkout.";
+      }
     } catch (e) { /* ignore */ }
   })();
 

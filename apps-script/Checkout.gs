@@ -1052,6 +1052,14 @@ function markSerialUsed_(serial, email) {
 }
 
 function sendLoyaltyCode_(email, name, code) {
+  // Same QR as gift cards: a shop link carrying the code (?gc=…). The staff page's
+  // scanner pulls the code out of it (and a signed-in staff device is routed straight
+  // to the redemption page); a customer scanning it lands on the shop with the code
+  // pre-applied. Null on failure → email goes out code-only.
+  var qr = qrBlob_(giftQrTarget_(code));
+  var qrImg = qr ? ('<p style="margin:0 0 0;text-align:center;"><img src="cid:tinqr" alt="Free tin QR code" ' +
+    'width="150" height="150" style="display:inline-block;border:0;background:#fff;padding:8px;border-radius:12px;"></p>' +
+    '<p style="margin:6px 0 18px;text-align:center;color:' + C_STONE + ';font-size:12px;">Show this in store to redeem, or scan to shop online</p>') : '';
   var inner =
     '<h1 style="margin:0 0 6px;color:' + C_GREEN + ';font-size:24px;font-weight:normal;">Your free tin is ready</h1>' +
     '<p style="margin:0 0 4px;color:' + C_MAROON + ';font-size:13px;letter-spacing:.08em;text-transform:uppercase;">Six stickers &middot; one free tin</p>' +
@@ -1060,12 +1068,15 @@ function sendLoyaltyCode_(email, name, code) {
     '<p style="margin:18px 0;text-align:center;"><span style="display:inline-block;background:' + C_CREAM +
       ';border:1px dashed ' + C_STONE + ';border-radius:10px;padding:14px 22px;color:' + C_GREEN +
       ';font-size:20px;letter-spacing:.06em;font-weight:bold;">' + escHtml_(code) + '</span></p>' +
+    qrImg +
     '<p style="margin:0;color:' + C_GREEN + ';font-size:15px;line-height:1.6;">Enter it at checkout online, or show this email in store. One use only.</p>' +
     ctaButton_(SITE_URL + '#tins', 'Shop now');
+  var opts = { name: FROM_NAME, replyTo: REPLY_TO, htmlBody: brandEmail_(inner) };
+  if (qr) opts.inlineImages = { tinqr: qr };
   GmailApp.sendEmail(email, 'Your free tin code — SANcha',
     'Congratulations — you\'ve collected all six stickers!\n\nYour single-use free-tin code: ' + code +
     '\nEnter it at checkout online, or show this email in store. One use only.\n\n' + SITE_URL,
-    Object.assign({ name: FROM_NAME, replyTo: REPLY_TO, htmlBody: brandEmail_(inner) }, fromOpt_()));
+    Object.assign(opts, fromOpt_()));
 }
 
 /* Run ONCE from the editor (Run ▸ installTriggers) to create the onEdit trigger
